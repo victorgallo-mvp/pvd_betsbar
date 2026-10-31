@@ -41,7 +41,7 @@ const DEFAULTS: AppConfig = {
     port: 9100,
     width: 80,
   },
-  features: { guests: true, counterTickets: false },
+  features: { guests: true, counterTickets: true },
 }
 
 export function readConfig(): AppConfig {
