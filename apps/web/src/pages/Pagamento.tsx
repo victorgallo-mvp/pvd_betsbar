@@ -38,6 +38,7 @@ export default function Pagamento() {
   const [splitPeople, setSplitPeople] = useState(1)
   const [darTroco, setDarTroco] = useState(true)
   const [confirmClose, setConfirmClose] = useState(false)
+  const [payError, setPayError] = useState<string | null>(null)
 
   useEffect(() => { if (!saleOperator) navigate('/venda') }, [saleOperator, navigate])
   useEffect(() => {
@@ -106,11 +107,14 @@ export default function Pagamento() {
       shownSaleId: shown?.id ?? null, shownTable: shown?.tableNumber ?? null, shownStatus: shown?.status ?? null, mismatch: !!shown && shown.id !== saleId,
     })
     let result: Awaited<ReturnType<typeof registerPayment>>
+    setPayError(null)
     try {
       result = await registerPayment(saleId, method, amountToApply / 100, payGuest)
     } catch (err) {
-      track('pay_failed', { saleId, error: (err as Error).message })
-      throw err // comportamento original: erro não tratado na tela
+      const msg = typeof (err as Error).message === 'string' ? (err as Error).message : 'Não foi possível registrar o pagamento.'
+      track('pay_failed', { saleId, error: msg })
+      setPayError(msg)
+      return
     }
     track('pay_ok', { saleId, status: result.status, total: result.total, paid: result.payments.reduce((s, p) => s + p.amount, 0) })
     if (result.status === 'paid') {
@@ -341,6 +345,12 @@ export default function Pagamento() {
     </div>
   )
 
+  const payErrorBox = payError && (
+    <div role="alert" className="w-full bg-amber-500/15 border border-amber-500/40 text-amber-200 rounded-xl px-4 py-3 text-base text-center">
+      {payError}
+    </div>
+  )
+
   const okBtn = (full?: boolean) => (
     <button onClick={handleOk} disabled={isLoading || cents <= 0}
       className={`
@@ -373,6 +383,7 @@ export default function Pagamento() {
           {cedulas}
           <CurrencyKeypad cents={cents} onChange={setCents} disabled={isLoading} className="h-64" />
           {methodButtons('grid-cols-2')}
+          {payErrorBox}
           {okBtn(true)}
           {/* Compact sale summary at bottom */}
           {sale && (
@@ -449,6 +460,7 @@ export default function Pagamento() {
 
         {/* CENTER — keypad + methods */}
         <div className="flex-1 flex flex-col p-3 gap-2 min-h-0">
+          {payErrorBox}
           {guestPanel}
           {valorTroco}
           {!payGuest && splitControl}

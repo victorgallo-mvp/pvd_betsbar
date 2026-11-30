@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify'
-import { SaleService } from '../services/SaleService.js'
+import { SaleService, SaleClosedError } from '../services/SaleService.js'
 import { KitchenPrintService } from '../services/KitchenPrintService.js'
 import {
   OpenSaleSchema,
@@ -49,6 +49,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     try {
       return await SaleService.addItem(id, parsed.data)
     } catch (err) {
+      if (err instanceof SaleClosedError) return reply.status(409).send({ error: err.message })
       return reply.status(400).send({ error: (err as Error).message })
     }
   })
@@ -168,6 +169,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     try {
       return await SaleService.registerPayment(id, parsed.data)
     } catch (err) {
+      if (err instanceof SaleClosedError) return reply.status(409).send({ error: err.message })
       return reply.status(400).send({ error: (err as Error).message })
     }
   })

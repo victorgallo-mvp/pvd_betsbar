@@ -343,7 +343,10 @@ export default function Comanda() {
     const errBefore = useSale.getState().error
     await addItem(saleId, productId, qty, guestId)
     const errAfter = useSale.getState().error
-    if (errAfter && errAfter !== errBefore) track('add_item_failed', { saleId, productId, error: errAfter })
+    if (errAfter && errAfter !== errBefore) {
+      track('add_item_failed', { saleId, productId, error: errAfter })
+      showToast(errAfter, 'warning')
+    }
     setAddingItem(null)
   }
 

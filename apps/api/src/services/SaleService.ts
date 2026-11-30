@@ -6,6 +6,12 @@ import { Diag } from './DiagService.js'
 import { ctx } from '../lib/reqContext.js'
 import { readConfig } from '../appConfig.js'
 
+// Comanda já paga/cancelada: nada mais entra nela. A rota devolve 409 com esta mensagem.
+export class SaleClosedError extends Error {
+  constructor(msg: string) { super(msg); this.name = 'SaleClosedError' }
+}
+const CLOSED = new Set(['paid', 'cancelled'])
+
 // Operador que está agindo neste aparelho: corpo da requisição ou cabeçalho X-Operator-Id
 async function actingOperator(bodyOperatorId?: string | null) {
   const id = bodyOperatorId || ctx()?.operatorId || null
@@ -287,6 +293,13 @@ export const SaleService = {
 
   // Add item — merges if same product is not yet sent to production
   async addItem(saleId: string, input: { productId: string; qty: number; guestId?: string | null; operatorId?: string }) {
+    // Trava: comanda fechada (paga/cancelada) não recebe item. Parciais por pessoa não
+    // fecham a venda, então continuam permitidos até a soma dos pagamentos bater o total.
+    const current = await prisma.sale.findUniqueOrThrow({ where: { id: saleId }, select: { status: true, table: { select: { number: true } } } })
+    if (CLOSED.has(current.status)) {
+      Diag.log({ type: 'conflict.item_on_closed_sale', saleId, tableNumber: current.table?.number ?? null, data: { productId: input.productId, qty: input.qty, status: current.status, rejected: true } })
+      throw new SaleClosedError('Comanda já fechada. Abra uma nova ficha para lançar.')
+    }
     const product = await prisma.product.findUniqueOrThrow({ where: { id: input.productId } })
     const guest = await assertGuest(saleId, input.guestId)
     const guestId = guest?.id ?? null
@@ -463,6 +476,15 @@ export const SaleService = {
         where: { id: saleId },
         include: { payments: true, table: true },
       })
+
+      // Trava: venda já paga/cancelada não recebe novo pagamento (evita pagar duas vezes).
+      if (CLOSED.has(sale.status)) {
+        Diag.log({
+          type: 'conflict.payment_on_closed_sale', saleId, tableNumber: sale.table?.number ?? null,
+          data: { statusBefore: sale.status, method: input.method, amount: input.amount, total: Number(sale.total), rejected: true },
+        })
+        throw new SaleClosedError('Comanda já fechada: a conta já estava quitada e este pagamento não foi registrado. Para corrigir a forma de pagamento, altere o pagamento já lançado.')
+      }
 
       await tx.payment.create({
         data: { saleId, method: input.method, amount: input.amount, guestId: guest?.id ?? null },
