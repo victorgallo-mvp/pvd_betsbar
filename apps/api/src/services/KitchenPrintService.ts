@@ -199,7 +199,7 @@ export const KitchenPrintService = {
       // No kitchen items (e.g. only beverages) — still mark all pending as sent
       if (counterItems.length > 0) {
         const [r, cj] = await prisma.$transaction([
-          prisma.saleItem.updateMany({ where: { saleId, sentToProduction: false, cancelled: false }, data: { sentToProduction: true } }),
+          prisma.saleItem.updateMany({ where: { saleId, sentToProduction: false, cancelled: false }, data: { sentToProduction: true, sentAt: new Date() } }),
           createCounterJob(),
         ])
         logLaunch(r.count, null, 0, cj.id)
@@ -207,7 +207,7 @@ export const KitchenPrintService = {
       }
       const r = await prisma.saleItem.updateMany({
         where: { saleId, sentToProduction: false, cancelled: false },
-        data: { sentToProduction: true },
+        data: { sentToProduction: true, sentAt: new Date() },
       })
       logLaunch(r.count, null, 0)
       return { printed: 0, queued: 0 }
@@ -233,7 +233,7 @@ export const KitchenPrintService = {
 
     const markSent = () => prisma.saleItem.updateMany({
       where: { saleId, sentToProduction: false, cancelled: false },
-      data: { sentToProduction: true },
+      data: { sentToProduction: true, sentAt: new Date() },
     })
 
     const createJob = () => prisma.printJob.create({

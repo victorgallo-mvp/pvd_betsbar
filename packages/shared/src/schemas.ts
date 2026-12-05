@@ -56,6 +56,12 @@ export const RequestBillSchema = z.object({
 })
 export type RequestBillInput = z.infer<typeof RequestBillSchema>
 
+export const CancelReasonSchema = z.enum(['wrong_ficha', 'customer', 'kitchen', 'other'])
+export const CancelItemSchema = z.object({
+  operatorId: z.string().optional(),
+  reason: CancelReasonSchema.optional(),
+})
+
 export const RegisterPaymentSchema = z.object({
   method: z.enum([
     PaymentMethod.CASH,

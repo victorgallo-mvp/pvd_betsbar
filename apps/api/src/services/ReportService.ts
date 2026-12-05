@@ -1,7 +1,41 @@
 import { prisma } from '../lib/prisma.js'
 
 
+const DOW_PT = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab']
+// Dia operacional em BRT: fechamentos antes de `cutoffHours` contam no dia anterior
+function opDay(d: Date, cutoffHours: number) {
+  const shifted = new Date(d.getTime() - (3 + cutoffHours) * 3600e3)
+  return shifted.toISOString().slice(0, 10)
+}
+
 export const ReportService = {
+  // Série por dia operacional: GET /reports/daily?from&to[&cutoff=6]
+  async getDaily(from: Date, to: Date, cutoffHours = 6) {
+    const gte = new Date(from.getTime() + cutoffHours * 3600e3)
+    const lte = new Date(to.getTime() + cutoffHours * 3600e3)
+    const sales = await prisma.sale.findMany({
+      where: { status: 'paid', closedAt: { gte, lte } },
+      include: { items: true, payments: true, guests: { select: { id: true } } },
+    })
+    type Row = { date: string; weekday: string; sales: number; tables: number; counter: number; revenue: number; items: number; cancelledItems: number; cancelledValue: number; avgTicket: number; people: number; guests: number; byMethod: Record<string, number>; firstOpenedAt: string | null; lastClosedAt: string | null }
+    const days: Record<string, Row> = {}
+    for (const s of sales) {
+      const k = opDay(s.closedAt!, cutoffHours)
+      const r = (days[k] ??= { date: k, weekday: DOW_PT[new Date(k + 'T12:00:00Z').getUTCDay()]!, sales: 0, tables: 0, counter: 0, revenue: 0, items: 0, cancelledItems: 0, cancelledValue: 0, avgTicket: 0, people: 0, guests: 0, byMethod: {}, firstOpenedAt: null, lastClosedAt: null })
+      r.sales++
+      if (s.type === 'table') r.tables++; else r.counter++
+      r.revenue += Number(s.total)
+      r.people += s.peopleCount ?? 1
+      r.guests += s.guests.length
+      for (const i of s.items) { if (i.cancelled) { r.cancelledItems += i.qty; r.cancelledValue += Number(i.unitPrice) * i.qty } else r.items += i.qty }
+      for (const p of s.payments) r.byMethod[p.method] = (r.byMethod[p.method] ?? 0) + Number(p.amount)
+      const o = s.openedAt.toISOString(), c = s.closedAt!.toISOString()
+      if (!r.firstOpenedAt || o < r.firstOpenedAt) r.firstOpenedAt = o
+      if (!r.lastClosedAt || c > r.lastClosedAt) r.lastClosedAt = c
+    }
+    return Object.values(days).sort((a, b) => a.date.localeCompare(b.date)).map((r) => ({ ...r, avgTicket: r.sales ? r.revenue / r.sales : 0, cutoffHours }))
+  },
+
   async getSummary(from: Date, to: Date) {
     const sales = await prisma.sale.findMany({
       where: { status: 'paid', closedAt: { gte: from, lte: to } },

@@ -18,6 +18,14 @@ export const reportsRoutes: FastifyPluginAsync = async (app) => {
     return ReportService.getSummary(from, to)
   })
 
+  // GET /reports/daily?from&to[&cutoff=6] — série por dia operacional (06:00 BRT por padrão)
+  app.get('/daily', async (request) => {
+    const q = request.query as Record<string, string>
+    const { from, to } = parseRange(q)
+    const cutoff = q.cutoff != null ? Math.min(Math.max(Number(q.cutoff) || 0, 0), 12) : 6
+    return ReportService.getDaily(from, to, cutoff)
+  })
+
   app.get('/by-method', async (request) => {
     const { from, to } = parseRange(request.query as Record<string, string>)
     return ReportService.getByPaymentMethod(from, to)

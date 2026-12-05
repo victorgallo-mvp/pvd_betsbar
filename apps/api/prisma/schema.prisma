@@ -119,7 +119,10 @@ model SaleItem {
   unitPrice        Decimal  // price snapshot at time of sale
   unitCost         Decimal? // custo unitário no momento da venda (nulo se não cadastrado)
   sentToProduction Boolean  @default(false)
+  sentAt           DateTime? // quando foi enviado à cozinha/balcão (lançado)
   cancelled        Boolean  @default(false)
+  cancelledAt      DateTime?
+  cancelReason     String?   // 'wrong_ficha' | 'customer' | 'kitchen' | 'other'
   notes            String?
   createdAt        DateTime @default(now())
   guestId          String?

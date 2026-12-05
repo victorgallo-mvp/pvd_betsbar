@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client'
+import type { CancelReason } from '@pdv/shared'
 import { prisma } from '../lib/prisma.js'
 import { broadcast } from '../ws/broadcast.js'
 import { PrintService } from './PrintService.js'
@@ -31,6 +32,7 @@ type SaleRow = Prisma.SaleGetPayload<{
     items: { include: { product: true; addedBy: { select: { id: true; name: true } } } }
     payments: true
     guests: true
+    printJobs: { select: { createdAt: true } }
   }
 }>
 
@@ -66,6 +68,9 @@ function saleToDTO(s: SaleRow) {
     perPersonAmount: s.perPersonAmount != null ? Number(s.perPersonAmount) : null,
     customerName: s.customerName,
     customerAddress: s.customerAddress,
+    firstItemAt: s.items.length ? new Date(Math.min(...s.items.map((i) => i.createdAt.getTime()))).toISOString() : null,
+    lastItemAt: s.items.length ? new Date(Math.max(...s.items.map((i) => i.createdAt.getTime()))).toISOString() : null,
+    billRequestedAt: s.printJobs?.[0]?.createdAt.toISOString() ?? null,
     items: s.items.map((i) => ({
       id: i.id,
       productId: i.productId,
@@ -75,7 +80,10 @@ function saleToDTO(s: SaleRow) {
       unitCost: i.unitCost == null ? null : Number(i.unitCost),
       subtotal: Number(i.unitPrice) * i.qty,
       sentToProduction: i.sentToProduction,
+      sentAt: i.sentAt?.toISOString() ?? null,
       cancelled: i.cancelled,
+      cancelledAt: i.cancelledAt?.toISOString() ?? null,
+      cancelReason: (i.cancelReason as CancelReason | null) ?? null,
       sendToKitchen: i.product.sendToKitchen,
       sendToCounter: i.product.sendToCounter,
       notes: i.notes,
@@ -103,6 +111,7 @@ const saleInclude = {
   items: { include: { product: true, addedBy: { select: { id: true, name: true } } } },
   payments: true,
   guests: true,
+  printJobs: { where: { triggerEvent: 'bill_requested' }, select: { createdAt: true }, orderBy: { createdAt: 'asc' as const }, take: 1 },
 } as const
 
 // Garante que a pessoa existe e pertence à venda (null = mesa)
@@ -432,7 +441,7 @@ export const SaleService = {
   async concludeItems(saleId: string) {
     await prisma.saleItem.updateMany({
       where: { saleId, sentToProduction: false, cancelled: false },
-      data: { sentToProduction: true },
+      data: { sentToProduction: true, sentAt: new Date() },
     })
     return SaleService.recalcAndGet(saleId)
   },
@@ -540,6 +549,20 @@ export const SaleService = {
     return sales.map(saleToDTO)
   },
 
+  // Vendas pagas num período (datas BRT, inclusive), paginado. type: 'table' (padrão) | 'all'
+  async listSalesRange(from: string, to: string, opts: { type?: string; page?: number; pageSize?: number } = {}) {
+    const gte = new Date(from + 'T00:00:00-03:00')
+    const lte = new Date(to + 'T23:59:59.999-03:00')
+    const pageSize = Math.min(Math.max(opts.pageSize ?? 200, 1), 500)
+    const page = Math.max(opts.page ?? 1, 1)
+    const where = { status: 'paid', closedAt: { gte, lte }, ...(opts.type === 'all' ? {} : { type: opts.type ?? 'table' }) }
+    const [total, sales] = await Promise.all([
+      prisma.sale.count({ where }),
+      prisma.sale.findMany({ where, include: saleInclude, orderBy: { closedAt: 'asc' }, skip: (page - 1) * pageSize, take: pageSize }),
+    ])
+    return { items: sales.map(saleToDTO), total, page, pageSize, hasMore: page * pageSize < total }
+  },
+
   // Update mutable sale fields (customerName, customerAddress)
   async updateSale(saleId: string, input: { customerName?: string; customerAddress?: string }) {
     const before = await prisma.sale.findUnique({ where: { id: saleId }, include: { table: true } })
@@ -590,7 +613,7 @@ export const SaleService = {
   },
 
   // Cancel a sent item — marks cancelled + queues kitchen cancel notice
-  async cancelItem(saleId: string, itemId: string, operatorId?: string) {
+  async cancelItem(saleId: string, itemId: string, operatorId?: string, reason?: CancelReason) {
     const item = await prisma.saleItem.findUniqueOrThrow({
       where: { id: itemId },
       include: {
@@ -601,14 +624,14 @@ export const SaleService = {
     })
     const actor = await actingOperator(operatorId)
 
-    await prisma.saleItem.update({ where: { id: itemId }, data: { cancelled: true, cancelledById: actor?.id ?? null } })
+    await prisma.saleItem.update({ where: { id: itemId }, data: { cancelled: true, cancelledById: actor?.id ?? null, cancelledAt: new Date(), cancelReason: reason ?? null } })
 
     Diag.log({
       type: 'sale.item_cancelled',
       saleId,
       tableNumber: item.sale.table?.number ?? null,
       data: {
-        itemId, productId: item.productId, productName: item.product.name, qty: item.qty,
+        itemId, productId: item.productId, productName: item.product.name, qty: item.qty, reason: reason ?? null,
         sentToProduction: item.sentToProduction, kitchen: item.product.sendToKitchen,
         itemAgeMs: Date.now() - item.createdAt.getTime(), customerName: item.sale.customerName,
         addedById: item.addedById, cancelledById: actor?.id ?? null,

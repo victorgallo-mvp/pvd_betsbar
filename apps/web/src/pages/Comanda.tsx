@@ -7,6 +7,8 @@ import {
 import { useSale } from '../stores/useSale'
 import { useDevice } from '../hooks/useDevice'
 import type { CategoryDTO, ProductDTO, SaleItemDTO, SaleGuestDTO } from '@pdv/shared'
+import { CANCEL_REASON_LABEL } from '@pdv/shared'
+import type { CancelReason } from '@pdv/shared'
 import { computeShares } from '@pdv/shared'
 import { api } from '../lib/api'
 import { track } from '../lib/diag'
@@ -67,15 +69,26 @@ function AddQtyDialog({ product, guestName, onConfirm, onClose }: {
   )
 }
 
-function CancelItemDialog({ item, onConfirm, onClose }: { item: SaleItemDTO; onConfirm: () => void; onClose: () => void }) {
+function CancelItemDialog({ item, onConfirm, onClose }: { item: SaleItemDTO; onConfirm: (reason: CancelReason) => void; onClose: () => void }) {
+  // Motivo padrão = ficha errada (o caso mais comum); um toque troca
+  const [reason, setReason] = useState<CancelReason>('wrong_ficha')
+  const reasons = Object.entries(CANCEL_REASON_LABEL) as [CancelReason, string][]
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
       <div className="bg-slate-800 rounded-2xl p-6 w-80 shadow-2xl border border-slate-700">
         <h2 className="text-lg font-bold text-slate-100 mb-1">Cancelar item?</h2>
-        <p className="text-slate-400 text-sm mb-5">{item.qty}× <span className="text-slate-200 font-medium">{item.productName}</span></p>
+        <p className="text-slate-400 text-sm mb-4">{item.qty}× <span className="text-slate-200 font-medium">{item.productName}</span></p>
+        <div className="flex flex-col gap-1.5 mb-5">
+          {reasons.map(([k, label]) => (
+            <button key={k} onClick={() => setReason(k)}
+              className={`text-left px-3 py-2 rounded-xl text-sm touch-btn border ${reason === k ? 'bg-rose-900/40 border-rose-500 text-rose-100' : 'bg-slate-700/60 border-slate-600 text-slate-300'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="flex gap-3">
           <button onClick={onClose} className="flex-1 py-2 rounded-xl bg-slate-700 text-slate-300 touch-btn">Voltar</button>
-          <button onClick={onConfirm} className="flex-1 py-2 rounded-xl bg-rose-700 text-white font-bold touch-btn">Cancelar</button>
+          <button onClick={() => onConfirm(reason)} className="flex-1 py-2 rounded-xl bg-rose-700 text-white font-bold touch-btn">Cancelar</button>
         </div>
       </div>
     </div>
@@ -743,7 +756,7 @@ export default function Comanda() {
         {showFecharConfirm && <FecharMesaDialog onConfirm={handleFecharMesa} onClose={() => setShowFecharConfirm(false)} />}
         {cancelingItem && <CancelItemDialog
           item={cancelingItem}
-          onConfirm={async () => { const snap = cancelingItem; setCancelingItem(null); track('cancel_item', { saleId, itemId: snap.id, productId: snap.productId, qty: snap.qty, sent: snap.sentToProduction }); await cancelItem(saleId!, snap.id); showToast(snap.sentToProduction && snap.sendToKitchen ? 'Item cancelado — aviso enviado para cozinha' : 'Item cancelado', 'warning') }}
+          onConfirm={async (reason) => { const snap = cancelingItem; setCancelingItem(null); track('cancel_item', { saleId, itemId: snap.id, productId: snap.productId, qty: snap.qty, sent: snap.sentToProduction, reason }); await cancelItem(saleId!, snap.id, reason); showToast(snap.sentToProduction && snap.sendToKitchen ? 'Item cancelado — aviso enviado para cozinha' : 'Item cancelado', 'warning') }}
           onClose={() => setCancelingItem(null)}
         />}
         {pendingProduct && <AddQtyDialog
@@ -788,7 +801,7 @@ export default function Comanda() {
       {showFecharConfirm && <FecharMesaDialog onConfirm={handleFecharMesa} onClose={() => setShowFecharConfirm(false)} />}
       {cancelingItem && <CancelItemDialog
         item={cancelingItem}
-        onConfirm={async () => { const snap = cancelingItem; setCancelingItem(null); track('cancel_item', { saleId, itemId: snap.id, productId: snap.productId, qty: snap.qty, sent: snap.sentToProduction }); await cancelItem(saleId!, snap.id); showToast(snap.sentToProduction && snap.sendToKitchen ? 'Item cancelado — aviso enviado para cozinha' : 'Item cancelado', 'warning') }}
+        onConfirm={async (reason) => { const snap = cancelingItem; setCancelingItem(null); track('cancel_item', { saleId, itemId: snap.id, productId: snap.productId, qty: snap.qty, sent: snap.sentToProduction, reason }); await cancelItem(saleId!, snap.id, reason); showToast(snap.sentToProduction && snap.sendToKitchen ? 'Item cancelado — aviso enviado para cozinha' : 'Item cancelado', 'warning') }}
         onClose={() => setCancelingItem(null)}
       />}
       {pendingProduct && <AddQtyDialog

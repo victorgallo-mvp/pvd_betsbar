@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { SaleDTO, UserDTO } from '@pdv/shared'
+import type { SaleDTO, UserDTO, CancelReason } from '@pdv/shared'
 import { api } from '../lib/api'
 
 interface SaleState {
@@ -27,7 +27,7 @@ interface SaleState {
   updateSale: (saleId: string, input: { customerName?: string; customerAddress?: string }) => Promise<void>
   addItem: (saleId: string, productId: string, qty?: number, guestId?: string | null) => Promise<void>
   removeItem: (saleId: string, itemId: string) => Promise<void>
-  cancelItem: (saleId: string, itemId: string) => Promise<void>
+  cancelItem: (saleId: string, itemId: string, reason?: CancelReason) => Promise<void>
   moveItem: (saleId: string, itemId: string, guestId: string | null) => Promise<void>
   // Pessoas da mesa (divisão por pessoa). Lançam erro para a tela mostrar a mensagem.
   addGuest: (saleId: string, name: string) => Promise<void>
@@ -111,9 +111,9 @@ export const useSale = create<SaleState>((set, get) => ({
     }
   },
 
-  cancelItem: async (saleId, itemId) => {
+  cancelItem: async (saleId, itemId, reason) => {
     try {
-      const sale = await api.patch<SaleDTO>(`/sales/${saleId}/items/${itemId}/cancel`, { operatorId: get().saleOperator?.id })
+      const sale = await api.patch<SaleDTO>(`/sales/${saleId}/items/${itemId}/cancel`, { operatorId: get().saleOperator?.id, reason })
       set({ currentSale: sale })
     } catch (err) {
       set({ error: (err as Error).message })

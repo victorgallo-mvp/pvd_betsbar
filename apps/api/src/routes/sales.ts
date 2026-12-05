@@ -8,14 +8,17 @@ import {
   RegisterPaymentSchema,
   MoveItemSchema,
   AddGuestSchema,
+  CancelReasonSchema,
 } from '@pdv/shared'
 
 export const salesRoutes: FastifyPluginAsync = async (app) => {
-  // GET /sales?date=YYYY-MM-DD — histórico de mesas pagas no dia
+  // GET /sales?date=YYYY-MM-DD — histórico de mesas pagas no dia (array, como sempre)
+  // GET /sales?from=YYYY-MM-DD&to=YYYY-MM-DD[&type=table|all][&page=1][&pageSize=200] — período paginado
   app.get('/', async (request, reply) => {
-    const { date } = request.query as { date?: string }
-    if (!date) return reply.status(400).send({ error: 'Parâmetro date obrigatório' })
-    return SaleService.listSalesByDate(date)
+    const q = request.query as { date?: string; from?: string; to?: string; type?: string; page?: string; pageSize?: string }
+    if (q.from && q.to) return SaleService.listSalesRange(q.from, q.to, { type: q.type, page: Number(q.page) || 1, pageSize: Number(q.pageSize) || 200 })
+    if (!q.date) return reply.status(400).send({ error: 'Parâmetro date (ou from e to) obrigatório' })
+    return SaleService.listSalesByDate(q.date)
   })
 
   // POST /sales — open new sale
@@ -131,9 +134,13 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
   // PATCH /sales/:id/items/:itemId/cancel — cancel a sent item + queue kitchen cancel notice
   app.patch('/:id/items/:itemId/cancel', async (request, reply) => {
     const { id, itemId } = request.params as { id: string; itemId: string }
-    const body = (request.body ?? {}) as { operatorId?: string }
+    // Tolerante: motivo inválido ou ausente não impede o cancelamento nem derruba o operatorId
+    const raw = (request.body ?? {}) as { operatorId?: unknown; reason?: unknown }
+    const operatorId = typeof raw.operatorId === 'string' ? raw.operatorId : undefined
+    const reasonParsed = CancelReasonSchema.safeParse(raw.reason)
+    const reason = reasonParsed.success ? reasonParsed.data : undefined
     try {
-      return await SaleService.cancelItem(id, itemId, body.operatorId)
+      return await SaleService.cancelItem(id, itemId, operatorId, reason)
     } catch (err) {
       return reply.status(400).send({ error: (err as Error).message })
     }

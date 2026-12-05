@@ -101,7 +101,10 @@ export interface SaleItemDTO {
   unitCost: number | null
   subtotal: number
   sentToProduction: boolean
+  sentAt: string | null
   cancelled: boolean
+  cancelledAt: string | null
+  cancelReason: CancelReason | null
   sendToKitchen: boolean
   sendToCounter: boolean
   notes: string | null
@@ -109,6 +112,15 @@ export interface SaleItemDTO {
   addedById: string | null
   addedByName: string | null
   createdAt: string
+}
+
+// Motivo do cancelamento de item (análise: ficha errada ≠ desistência ≠ erro de cozinha)
+export type CancelReason = 'wrong_ficha' | 'customer' | 'kitchen' | 'other'
+export const CANCEL_REASON_LABEL: Record<CancelReason, string> = {
+  wrong_ficha: 'Ficha / mesa errada',
+  customer: 'Cliente desistiu',
+  kitchen: 'Erro de cozinha / produto em falta',
+  other: 'Outro',
 }
 
 // Pessoa dentro da mesa (divisão por pessoa)
@@ -136,6 +148,10 @@ export interface SaleDTO {
   perPersonAmount: number | null
   customerName: string | null
   customerAddress: string | null
+  // Tempos da mesa (derivados): primeiro/último item lançado e pedido de conta
+  firstItemAt: string | null
+  lastItemAt: string | null
+  billRequestedAt: string | null
   items: SaleItemDTO[]
   payments: PaymentDTO[]
   guests: SaleGuestDTO[]
