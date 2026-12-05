@@ -40,8 +40,25 @@ model Product {
   sendToKitchen   Boolean    @default(true)
   // Ticket de pedido na impressora do balcão (bebidas para o barman)
   sendToCounter   Boolean    @default(false)
+  // Custo unitário (insumos) para margem de contribuição. Nulo = não levantado.
+  cost            Decimal?
   active          Boolean    @default(true)
   saleItems       SaleItem[]
+}
+
+// Histórico de alterações de cadastro de produto (preço, custo, nome, ativo,
+// criação). Sem FK: o registro sobrevive se o produto for apagado.
+model ProductChange {
+  id          String   @id @default(cuid())
+  productId   String
+  productName String
+  field       String   // 'created' | 'price' | 'cost' | 'name' | 'active' | 'deleted'
+  oldValue    String?
+  newValue    String?
+  changedAt   DateTime @default(now())
+
+  @@index([productId, changedAt])
+  @@index([changedAt])
 }
 
 model Table {
@@ -100,6 +117,7 @@ model SaleItem {
   product          Product  @relation(fields: [productId], references: [id])
   qty              Int
   unitPrice        Decimal  // price snapshot at time of sale
+  unitCost         Decimal? // custo unitário no momento da venda (nulo se não cadastrado)
   sentToProduction Boolean  @default(false)
   cancelled        Boolean  @default(false)
   notes            String?

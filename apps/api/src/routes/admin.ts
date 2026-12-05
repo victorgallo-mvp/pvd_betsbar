@@ -10,7 +10,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
   app.get('/products', async () => AdminService.listProducts())
 
   app.post('/products', async (request, reply) => {
-    const body = request.body as { categoryId: string; name: string; price: number; isFavorite?: boolean; sendToKitchen?: boolean; sendToCounter?: boolean }
+    const body = request.body as { categoryId: string; name: string; price: number; cost?: number | null; isFavorite?: boolean; sendToKitchen?: boolean; sendToCounter?: boolean }
     if (!body.categoryId || !body.name || body.price == null)
       return reply.status(400).send({ error: 'categoryId, name e price são obrigatórios' })
     return reply.status(201).send(
@@ -31,6 +31,15 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     } catch {
       return reply.status(404).send({ error: 'Produto não encontrado' })
     }
+  })
+
+  // GET /admin/product-changes?from=YYYY-MM-DD&to=YYYY-MM-DD[&productId=] — histórico de preço/custo/nome/ativo
+  app.get('/product-changes', async (request) => {
+    const q = request.query as { from?: string; to?: string; productId?: string }
+    const todayBRT = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    const from = new Date((q.from ?? '2020-01-01') + 'T00:00:00-03:00')
+    const to = new Date((q.to ?? todayBRT) + 'T23:59:59.999-03:00')
+    return AdminService.listProductChanges(from, to, q.productId)
   })
 
   app.delete('/products/:id', async (request, reply) => {

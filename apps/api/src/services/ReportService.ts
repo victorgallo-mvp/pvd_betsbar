@@ -49,21 +49,30 @@ export const ReportService = {
         cancelled: false,
         sale: { status: 'paid', closedAt: { gte: from, lte: to } },
       },
-      include: { product: { select: { name: true } } },
+      include: { product: { select: { name: true, cost: true } } },
     })
 
-    const grouped: Record<string, { productId: string; name: string; qty: number; revenue: number }> = {}
+    // Custo: usa o snapshot do item; itens antigos sem snapshot caem no custo atual do produto.
+    // costKnown = toda a quantidade tem custo (snapshot ou atual); senão margem é parcial/indisponível.
+    const grouped: Record<string, { productId: string; name: string; qty: number; revenue: number; cost: number; qtyWithCost: number }> = {}
     for (const item of items) {
       if (!grouped[item.productId]) {
-        grouped[item.productId] = { productId: item.productId, name: item.product.name, qty: 0, revenue: 0 }
+        grouped[item.productId] = { productId: item.productId, name: item.product.name, qty: 0, revenue: 0, cost: 0, qtyWithCost: 0 }
       }
-      grouped[item.productId]!.qty += item.qty
-      grouped[item.productId]!.revenue += Number(item.unitPrice) * item.qty
+      const g = grouped[item.productId]!
+      g.qty += item.qty
+      g.revenue += Number(item.unitPrice) * item.qty
+      const unitCost = item.unitCost ?? item.product.cost
+      if (unitCost != null) { g.cost += Number(unitCost) * item.qty; g.qtyWithCost += item.qty }
     }
 
     const rows = Object.values(grouped).sort((a, b) => b.revenue - a.revenue)
     const grandTotal = rows.reduce((s, r) => s + r.revenue, 0)
-    return rows.map((r) => ({ ...r, pct: grandTotal > 0 ? r.revenue / grandTotal : 0 }))
+    return rows.map(({ qtyWithCost, ...r }) => {
+      const costKnown = qtyWithCost === r.qty && r.qty > 0
+      const margin = costKnown ? r.revenue - r.cost : null
+      return { ...r, pct: grandTotal > 0 ? r.revenue / grandTotal : 0, cost: costKnown ? r.cost : null, margin, marginPct: margin != null && r.revenue > 0 ? margin / r.revenue : null, costKnown }
+    })
   },
 
   async getByOperator(from: Date, to: Date) {

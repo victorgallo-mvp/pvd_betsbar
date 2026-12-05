@@ -6,7 +6,7 @@ import { api } from '../lib/api'
 // ── Types ─────────────────────────────────────────────────────
 
 interface HistPayment { id: string; method: string; amount: number; paidAt: string; guestId: string | null }
-interface HistItem    { id: string; productName: string; qty: number; subtotal: number; cancelled: boolean; guestId: string | null; addedByName: string | null }
+interface HistItem    { id: string; productName: string; qty: number; subtotal: number; cancelled: boolean; guestId: string | null; addedByName: string | null; createdAt?: string }
 interface HistGuest   { id: string; name: string; position: number }
 interface HistSale {
   id: string
@@ -274,6 +274,7 @@ export default function Historico() {
                                   {item.qty}× {item.productName}
                                   <span className={`ml-1.5 text-[10px] ${mine ? 'text-sky-300' : 'text-slate-500'}`}>
                                     {who}{item.addedByName ? '' : ' (abriu)'}
+                                    {item.createdAt && <span className="text-slate-600"> · {new Date(item.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}
                                   </span>
                                 </span>
                                 <span>{fmtBRL(item.subtotal)}</span>

@@ -2,6 +2,13 @@ import { prisma } from '../lib/prisma.js'
 import bcrypt from 'bcryptjs'
 
 
+const num = (v: unknown) => (v == null ? null : Number(v))
+const productOut = <T extends { price: unknown; cost: unknown }>(p: T) => ({ ...p, price: Number(p.price), cost: num(p.cost) })
+const str = (v: unknown) => (v == null ? null : String(v))
+
+// Campos do produto cuja alteração vale registrar (análise de preço/promoção)
+const TRACKED: Array<'price' | 'cost' | 'name' | 'active'> = ['price', 'cost', 'name', 'active']
+
 export const AdminService = {
   // ── Products ──────────────────────────────────────────────
   async listProducts(includeInactive = true) {
@@ -10,30 +17,51 @@ export const AdminService = {
       include: { category: { select: { id: true, name: true, color: true } } },
       orderBy: [{ category: { displayOrder: 'asc' } }, { name: 'asc' }],
     })
-    return rows.map((p) => ({ ...p, price: Number(p.price) }))
+    return rows.map(productOut)
   },
 
   async createProduct(data: {
     categoryId: string
     name: string
     price: number
+    cost?: number | null
     isFavorite: boolean
     sendToKitchen: boolean
     sendToCounter: boolean
   }) {
     const row = await prisma.product.create({ data })
-    return { ...row, price: Number(row.price) }
+    // Produto novo costuma ser promoção ("Chopp promoção R$5"): fica registrado com o preço de nascimento
+    await prisma.productChange.create({
+      data: { productId: row.id, productName: row.name, field: 'created', oldValue: null, newValue: JSON.stringify({ price: Number(row.price), cost: num(row.cost) }) },
+    }).catch(() => {})
+    return productOut(row)
   },
 
   async updateProduct(
     id: string,
-    data: Partial<{ categoryId: string; name: string; price: number; isFavorite: boolean; sendToKitchen: boolean; sendToCounter: boolean; active: boolean }>,
+    data: Partial<{ categoryId: string; name: string; price: number; cost: number | null; isFavorite: boolean; sendToKitchen: boolean; sendToCounter: boolean; active: boolean }>,
   ) {
+    const before = await prisma.product.findUniqueOrThrow({ where: { id } })
     const row = await prisma.product.update({ where: { id }, data })
-    return { ...row, price: Number(row.price) }
+    const changes = TRACKED
+      .filter((f) => data[f] !== undefined && str(num(before[f]) ?? before[f]) !== str(num(row[f]) ?? row[f]))
+      .map((f) => ({ productId: id, productName: row.name, field: f, oldValue: str(f === 'price' || f === 'cost' ? num(before[f]) : before[f]), newValue: str(f === 'price' || f === 'cost' ? num(row[f]) : row[f]) }))
+    if (changes.length) await prisma.productChange.createMany({ data: changes }).catch(() => {})
+    return productOut(row)
+  },
+
+  // Histórico de alterações de produto no período (preço, custo, nome, ativo, criação)
+  async listProductChanges(from: Date, to: Date, productId?: string) {
+    return prisma.productChange.findMany({
+      where: { changedAt: { gte: from, lte: to }, ...(productId && { productId }) },
+      orderBy: { changedAt: 'desc' },
+      take: 1000,
+    })
   },
 
   async removeProduct(id: string) {
+    const before = await prisma.product.findUnique({ where: { id } })
+    if (before) await prisma.productChange.create({ data: { productId: id, productName: before.name, field: 'deleted', oldValue: String(Number(before.price)), newValue: null } }).catch(() => {})
     try {
       await prisma.product.delete({ where: { id } })
     } catch {

@@ -9,7 +9,7 @@ import { api } from '../lib/api'
 // ─── Types ───────────────────────────────────────────────────
 
 interface Category { id: string; name: string; color: string; icon: string; displayOrder: number; active: boolean }
-interface Product { id: string; categoryId: string; name: string; price: number; isFavorite: boolean; sendToKitchen: boolean; sendToCounter: boolean; active: boolean; category: { id: string; name: string; color: string } }
+interface Product { id: string; categoryId: string; name: string; price: number; cost: number | null; isFavorite: boolean; sendToKitchen: boolean; sendToCounter: boolean; active: boolean; category: { id: string; name: string; color: string } }
 interface TableRow { id: string; number: number; status: string }
 interface UserRow { id: string; name: string; role: string; active: boolean }
 
@@ -78,18 +78,18 @@ function ProdutosTab({ categories }: { categories: Category[] }) {
   const [editing, setEditing] = useState<Product | null>(null)
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState<Product | null>(null)
-  const [form, setForm] = useState({ categoryId: '', name: '', price: '', isFavorite: false, sendToKitchen: true, sendToCounter: false })
+  const [form, setForm] = useState({ categoryId: '', name: '', price: '', cost: '', isFavorite: false, sendToKitchen: true, sendToCounter: false })
 
   const load = () => api.get<Product[]>('/admin/products').then(setItems)
   useEffect(() => { load() }, [])
 
   const filtered = items.filter(p => p.name.toLowerCase().includes(search.toLowerCase()))
 
-  const openAdd = () => { setForm({ categoryId: categories[0]?.id ?? '', name: '', price: '', isFavorite: false, sendToKitchen: true, sendToCounter: false }); setAdding(true) }
-  const openEdit = (p: Product) => { setForm({ categoryId: p.categoryId, name: p.name, price: String(p.price), isFavorite: p.isFavorite, sendToKitchen: p.sendToKitchen, sendToCounter: p.sendToCounter ?? false }); setEditing(p) }
+  const openAdd = () => { setForm({ categoryId: categories[0]?.id ?? '', name: '', price: '', cost: '', isFavorite: false, sendToKitchen: true, sendToCounter: false }); setAdding(true) }
+  const openEdit = (p: Product) => { setForm({ categoryId: p.categoryId, name: p.name, price: String(p.price), cost: p.cost == null ? '' : String(p.cost), isFavorite: p.isFavorite, sendToKitchen: p.sendToKitchen, sendToCounter: p.sendToCounter ?? false }); setEditing(p) }
 
   const save = async () => {
-    const data = { ...form, price: Number(form.price) }
+    const data = { ...form, price: Number(form.price), cost: form.cost.trim() === '' ? null : Number(form.cost) }
     if (editing) { await api.patch(`/admin/products/${editing.id}`, data); setEditing(null) }
     else { await api.post('/admin/products', data); setAdding(false) }
     load()
@@ -114,6 +114,7 @@ function ProdutosTab({ categories }: { categories: Category[] }) {
       </Field>
       <Field label="Nome"><TextInput value={form.name} onChange={v => setForm(f => ({ ...f, name: v }))} placeholder="Nome do produto" /></Field>
       <Field label="Preço (R$)"><TextInput value={form.price} onChange={v => setForm(f => ({ ...f, price: v }))} placeholder="0.00" type="number" /></Field>
+      <Field label="Custo (R$, opcional — insumos por unidade, para margem no relatório)"><TextInput value={form.cost} onChange={v => setForm(f => ({ ...f, cost: v }))} placeholder="0.00" type="number" /></Field>
       <div className="flex flex-col gap-2">
         <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
           <input type="checkbox" checked={form.isFavorite} onChange={e => setForm(f => ({ ...f, isFavorite: e.target.checked }))} className="accent-amber-400" />

@@ -12,7 +12,8 @@ interface Summary {
   byType: { type: string; count: number; total: number }[]
 }
 interface ByMethod  { method: string; count: number; total: number; pct: number }
-interface ByProduct { productId: string; name: string; qty: number; revenue: number; pct: number }
+interface ByProduct { productId: string; name: string; qty: number; revenue: number; pct: number; cost: number | null; margin: number | null; marginPct: number | null; costKnown: boolean }
+interface ProductChange { id: string; productId: string; productName: string; field: string; oldValue: string | null; newValue: string | null; changedAt: string }
 interface ByOperator{ operatorId: string; name: string; count: number; total: number }
 interface ByWaiter  { operatorId: string; name: string; items: number; total: number; cancelledItems: number; cancelledTotal: number; tablesOpened: number; fallbackItems: number }
 
@@ -123,10 +124,28 @@ function ByMethodTab({ data }: { data: ByMethod[] }) {
   )
 }
 
-function ByProductTab({ data }: { data: ByProduct[] }) {
-  if (!data.length) return <Empty />
+const CHANGE_LABEL: Record<string, string> = { created: 'criado', price: 'preço', cost: 'custo', name: 'nome', active: 'ativo', deleted: 'apagado' }
+const fmtChangeVal = (field: string, v: string | null) => {
+  if (v == null) return '—'
+  if (field === 'price' || field === 'cost' || field === 'deleted') return fmtBRL(Number(v))
+  if (field === 'active') return v === 'true' ? 'sim' : 'não'
+  if (field === 'created') { try { const o = JSON.parse(v) as { price: number }; return fmtBRL(o.price) } catch { return v } }
+  return v
+}
+
+function ByProductTab({ data, changes }: { data: ByProduct[]; changes: ProductChange[] }) {
+  if (!data.length && !changes.length) return <Empty />
+  const withCost = data.filter(d => d.costKnown)
+  const marginTotal = withCost.reduce((s, d) => s + (d.margin ?? 0), 0)
+  const revenueWithCost = withCost.reduce((s, d) => s + d.revenue, 0)
   return (
-    <div className="p-4">
+    <div className="p-4 space-y-4">
+      {withCost.length > 0 && (
+        <div className="flex justify-between text-xs text-slate-400 px-1">
+          <span>Margem dos {withCost.length} produtos com custo cadastrado</span>
+          <span className="text-emerald-300 font-semibold">{fmtBRL(marginTotal)} · {fmtPct(revenueWithCost > 0 ? marginTotal / revenueWithCost : 0)}</span>
+        </div>
+      )}
       <Section title="">
         {data.map((d, i) => (
           <div key={d.productId} className="flex items-center gap-3 py-1.5 border-b border-slate-800">
@@ -135,9 +154,26 @@ function ByProductTab({ data }: { data: ByProduct[] }) {
             <span className="text-slate-500 text-xs shrink-0">{d.qty} un.</span>
             <span className="text-xs text-slate-500 shrink-0 w-10 text-right">{fmtPct(d.pct)}</span>
             <span className="text-emerald-400 font-semibold text-sm shrink-0 w-24 text-right">{fmtBRL(d.revenue)}</span>
+            <span className={`text-xs shrink-0 w-28 text-right ${d.costKnown ? 'text-sky-300' : 'text-slate-600'}`} title={d.costKnown ? 'margem = receita − custo' : 'cadastre o custo do produto em Cadastro'}>
+              {d.costKnown && d.margin != null ? `${fmtBRL(d.margin)} (${fmtPct(d.marginPct ?? 0)})` : 'sem custo'}
+            </span>
           </div>
         ))}
       </Section>
+      {changes.length > 0 && (
+        <Section title="Alterações de cadastro no período (preço, custo, promoções)">
+          {changes.map(c => (
+            <div key={c.id} className="flex items-center gap-3 py-1.5 border-b border-slate-800 text-xs">
+              <span className="text-slate-500 shrink-0 w-28">{new Date(c.changedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+              <span className="flex-1 text-slate-300 truncate">{c.productName}</span>
+              <span className="text-slate-500 shrink-0">{CHANGE_LABEL[c.field] ?? c.field}</span>
+              <span className="text-slate-400 shrink-0 w-40 text-right">
+                {c.field === 'created' || c.field === 'deleted' ? fmtChangeVal(c.field, c.field === 'created' ? c.newValue : c.oldValue) : `${fmtChangeVal(c.field, c.oldValue)} → ${fmtChangeVal(c.field, c.newValue)}`}
+              </span>
+            </div>
+          ))}
+        </Section>
+      )}
     </div>
   )
 }
@@ -246,6 +282,7 @@ export default function Relatorio() {
   const [byProduct,   setByProduct]   = useState<ByProduct[]>([])
   const [byOperator,  setByOperator]  = useState<ByOperator[]>([])
   const [byWaiter,    setByWaiter]    = useState<ByWaiter[]>([])
+  const [changes,     setChanges]     = useState<ProductChange[]>([])
 
   const range = computeRange(preset, custom)
   const qs = `?from=${range.from}&to=${range.to}`
@@ -253,14 +290,15 @@ export default function Relatorio() {
   const loadAll = useCallback(async () => {
     setLoading(true)
     try {
-      const [s, m, p, o, w] = await Promise.all([
+      const [s, m, p, o, w, c] = await Promise.all([
         api.get<Summary>(`/reports/summary${qs}`),
         api.get<ByMethod[]>(`/reports/by-method${qs}`),
         api.get<ByProduct[]>(`/reports/by-product${qs}`),
         api.get<ByOperator[]>(`/reports/by-operator${qs}`),
         api.get<ByWaiter[]>(`/reports/by-waiter${qs}`).catch(() => [] as ByWaiter[]),
+        api.get<ProductChange[]>(`/admin/product-changes${qs}`).catch(() => [] as ProductChange[]),
       ])
-      setSummary(s); setByMethod(m); setByProduct(p); setByOperator(o); setByWaiter(w)
+      setSummary(s); setByMethod(m); setByProduct(p); setByOperator(o); setByWaiter(w); setChanges(c)
     } finally {
       setLoading(false)
     }
@@ -323,7 +361,7 @@ export default function Relatorio() {
       <div className="flex-1 overflow-y-auto">
         {reportTab === 'resumo'     && <SummaryTab summary={summary} />}
         {reportTab === 'metodos'    && <ByMethodTab data={byMethod} />}
-        {reportTab === 'produtos'   && <ByProductTab data={byProduct} />}
+        {reportTab === 'produtos'   && <ByProductTab data={byProduct} changes={changes} />}
         {reportTab === 'operadores' && <ByOperatorTab data={byOperator} waiters={byWaiter} />}
       </div>
     </div>

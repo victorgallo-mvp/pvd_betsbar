@@ -72,6 +72,7 @@ function saleToDTO(s: SaleRow) {
       productName: i.product.name,
       qty: i.qty,
       unitPrice: Number(i.unitPrice),
+      unitCost: i.unitCost == null ? null : Number(i.unitCost),
       subtotal: Number(i.unitPrice) * i.qty,
       sentToProduction: i.sentToProduction,
       cancelled: i.cancelled,
@@ -81,6 +82,7 @@ function saleToDTO(s: SaleRow) {
       guestId: i.guestId ?? null,
       addedById: i.addedById ?? null,
       addedByName: i.addedBy?.name ?? null,
+      createdAt: i.createdAt.toISOString(),
     })),
     payments: s.payments.map((p) => ({
       id: p.id,
@@ -185,10 +187,10 @@ export const SaleService = {
 
     const rows = await prisma.product.findMany({
       where,
-      select: { id: true, categoryId: true, name: true, price: true, isFavorite: true, sendToKitchen: true, sendToCounter: true, active: true },
+      select: { id: true, categoryId: true, name: true, price: true, cost: true, isFavorite: true, sendToKitchen: true, sendToCounter: true, active: true },
       orderBy: { name: 'asc' },
     })
-    return rows.map((p) => ({ ...p, price: Number(p.price) }))
+    return rows.map((p) => ({ ...p, price: Number(p.price), cost: p.cost == null ? null : Number(p.cost) }))
   },
 
   // Open a new sale
@@ -319,7 +321,7 @@ export const SaleService = {
       itemId = existing.id
     } else {
       const created = await prisma.saleItem.create({
-        data: { saleId, productId: input.productId, qty: input.qty, unitPrice: product.price, guestId, addedById: actor?.id ?? null },
+        data: { saleId, productId: input.productId, qty: input.qty, unitPrice: product.price, unitCost: product.cost, guestId, addedById: actor?.id ?? null },
       })
       itemId = created.id
     }

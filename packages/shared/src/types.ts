@@ -76,6 +76,7 @@ export interface ProductDTO {
   categoryId: string
   name: string
   price: number
+  cost: number | null
   isFavorite: boolean
   sendToKitchen: boolean
   sendToCounter: boolean
@@ -97,6 +98,7 @@ export interface SaleItemDTO {
   productName: string
   qty: number
   unitPrice: number
+  unitCost: number | null
   subtotal: number
   sentToProduction: boolean
   cancelled: boolean
@@ -106,6 +108,7 @@ export interface SaleItemDTO {
   guestId: string | null
   addedById: string | null
   addedByName: string | null
+  createdAt: string
 }
 
 // Pessoa dentro da mesa (divisão por pessoa)
