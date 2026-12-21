@@ -5,7 +5,6 @@ import { useTables } from '../stores/useTables'
 import { useSale } from '../stores/useSale'
 import { api } from '../lib/api'
 import type { SaleDTO, TableDTO } from '@pdv/shared'
-import { useWebSocket } from '../hooks/useWebSocket'
 import { useDevice } from '../hooks/useDevice'
 import { MesaCard } from '../components/MesaCard'
 import { NumericKeypad } from '../components/NumericKeypad'
@@ -35,7 +34,6 @@ export default function MesaSelector() {
 
   useEffect(() => { if (!saleOperator) navigate('/venda') }, [saleOperator, navigate])
   useEffect(() => { fetchTables() }, [fetchTables])
-  useWebSocket()
 
   // Recarrega ao voltar do background (tablet dormiu = WS morto + lista desatualizada)
   useEffect(() => {

@@ -21,6 +21,7 @@ import Cardapio from './pages/Cardapio'
 import { useAuth } from './stores/useAuth'
 import { useSale } from './stores/useSale'
 import { setDiagContextProvider, startDiag, track } from './lib/diag'
+import { startWs } from './lib/ws'
 import type { UserRole } from '@pdv/shared'
 
 // Contexto lido pelos cabeçalhos e eventos de diagnóstico (ver lib/diag.ts)
@@ -42,7 +43,7 @@ function DiagNavigation() {
     track('nav', { path: location.pathname, navType, from: prev.current })
     prev.current = location.pathname
   }, [location.pathname, navType])
-  useEffect(() => { startDiag() }, [])
+  useEffect(() => { startDiag(); startWs() }, [])
   return null
 }
 
