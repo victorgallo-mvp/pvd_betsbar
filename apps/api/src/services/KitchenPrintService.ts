@@ -5,6 +5,7 @@ import { readConfig } from '../appConfig.js'
 import { Diag } from './DiagService.js'
 import { ctx } from '../lib/reqContext.js'
 import { buildCounterTicket } from './SaleService.js'
+import { StockService } from './StockService.js'
 
 
 const MOCK = process.env.MOCK_PRINTER === 'true'
@@ -191,6 +192,8 @@ export const KitchenPrintService = {
       if (marked !== readIds.length) {
         Diag.log({ type: 'conflict.launch_marked_unread', saleId, tableNumber, data: { itemsRead: readIds.length, marked, readIds } })
       }
+      // Estoque (Bets): baixa dos itens lançados, fora da transação e sem nunca falhar o lançamento
+      void StockService.consumeSentItems(readIds)
     }
 
     // Only send items whose product is flagged for kitchen printing

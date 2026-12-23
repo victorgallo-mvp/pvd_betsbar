@@ -8,6 +8,8 @@ import Comanda from './pages/Comanda'
 import BalcaoComanda from './pages/BalcaoComanda'
 import DeliveryEntry from './pages/DeliveryEntry'
 import Pagamento from './pages/Pagamento'
+import PagamentoV2 from './pages/PagamentoV2'
+import { useFeatures } from './lib/features'
 import PrintConfirm from './pages/PrintConfirm'
 import FundoCaixa from './pages/FundoCaixa'
 import Sangria from './pages/Sangria'
@@ -18,6 +20,9 @@ import Historico from './pages/Historico'
 import Configurar from './pages/Configurar'
 import Consulta from './pages/Consulta'
 import Cardapio from './pages/Cardapio'
+import Crm from './pages/Crm'
+import Promocoes from './pages/Promocoes'
+import { AlertBanner } from './components/AlertBanner'
 import { useAuth } from './stores/useAuth'
 import { useSale } from './stores/useSale'
 import { setDiagContextProvider, startDiag, track } from './lib/diag'
@@ -53,6 +58,12 @@ function hasMinRole(userRole: UserRole, min: UserRole) {
   return ROLE_LEVEL[userRole] >= ROLE_LEVEL[min]
 }
 
+// Tela de pagamento: nova em passos (Bets, FEATURE_PAYMENT_V2) ou a atual
+function PagamentoRoute() {
+  const features = useFeatures()
+  return features.paymentV2 ? <PagamentoV2 /> : <Pagamento />
+}
+
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" replace />
@@ -72,6 +83,7 @@ export default function App() {
   return (
     <>
     <DiagNavigation />
+    <AlertBanner />
     <Routes>
       <Route path="/cardapio" element={<Cardapio />} />
 
@@ -89,7 +101,7 @@ export default function App() {
       <Route path="/consulta"           element={<RequireRole min="waiter"><Consulta /></RequireRole>} />
 
       {/* operator+ */}
-      <Route path="/pagamento/:saleId"  element={<RequireRole min="waiter"><Pagamento /></RequireRole>} />
+      <Route path="/pagamento/:saleId"  element={<RequireRole min="waiter"><PagamentoRoute /></RequireRole>} />
       <Route path="/print-confirm/:saleId" element={<RequireRole min="operator"><PrintConfirm /></RequireRole>} />
       <Route path="/caixa"              element={<RequireRole min="operator"><FundoCaixa /></RequireRole>} />
       <Route path="/sangria"            element={<RequireRole min="operator"><Sangria /></RequireRole>} />
@@ -100,6 +112,9 @@ export default function App() {
       {/* admin only */}
       <Route path="/cadastro"           element={<RequireRole min="admin"><Cadastro /></RequireRole>} />
       <Route path="/config"             element={<RequireRole min="admin"><Configurar /></RequireRole>} />
+      {/* CRM / Promoções (Bets, chave FEATURE_CRM) */}
+      <Route path="/crm"                element={<RequireRole min="operator"><Crm /></RequireRole>} />
+      <Route path="/promocoes"          element={<RequireRole min="admin"><Promocoes /></RequireRole>} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

@@ -3,9 +3,11 @@ import { api } from './api'
 
 // Chaves de funcionalidade vindas de GET /config (features). Carregadas uma vez
 // por sessão; enquanto não chegam, valem os padrões abaixo.
-export interface Features { guests: boolean; counterTickets: boolean }
+// crm = CRM, cupons, estoque e alertas (Bets); subTables = várias fichas no mesmo número
+// paymentV2 = tela de pagamento em passos (Bets)
+export interface Features { guests: boolean; counterTickets: boolean; crm: boolean; subTables: boolean; paymentV2: boolean }
 
-const DEFAULTS: Features = { guests: false, counterTickets: false }
+const DEFAULTS: Features = { guests: false, counterTickets: false, crm: false, subTables: false, paymentV2: false }
 let cached: Features | null = null
 let pending: Promise<Features> | null = null
 

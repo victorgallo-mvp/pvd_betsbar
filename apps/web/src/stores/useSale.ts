@@ -21,17 +21,21 @@ interface SaleState {
     operatorId: string
     customerName?: string
     customerAddress?: string
-    guests?: string[]
+    guests?: (string | { name: string; customerId?: string | null })[]
+    customerId?: string | null
+    newTab?: boolean
   }) => Promise<SaleDTO>
 
   updateSale: (saleId: string, input: { customerName?: string; customerAddress?: string }) => Promise<void>
-  addItem: (saleId: string, productId: string, qty?: number, guestId?: string | null) => Promise<void>
+  addItem: (saleId: string, productId: string, qty?: number, guestId?: string | null, couponCode?: string | null) => Promise<void>
+  applyCouponToItem: (saleId: string, itemId: string, couponCode: string) => Promise<void>
+  linkCustomer: (saleId: string, customerId: string | null) => Promise<void>
   removeItem: (saleId: string, itemId: string) => Promise<void>
   cancelItem: (saleId: string, itemId: string, reason?: CancelReason) => Promise<void>
   moveItem: (saleId: string, itemId: string, guestId: string | null) => Promise<void>
   // Pessoas da mesa (divisão por pessoa). Lançam erro para a tela mostrar a mensagem.
-  addGuest: (saleId: string, name: string) => Promise<void>
-  renameGuest: (saleId: string, guestId: string, name: string) => Promise<void>
+  addGuest: (saleId: string, name: string, customerId?: string | null) => Promise<void>
+  renameGuest: (saleId: string, guestId: string, name: string, customerId?: string | null) => Promise<void>
   removeGuest: (saleId: string, guestId: string) => Promise<void>
   concludeItems: (saleId: string) => Promise<{ printed: number; queued: number }>
   requestBill: (saleId: string, peopleCount: number, guestId?: string | null) => Promise<void>
@@ -87,7 +91,7 @@ export const useSale = create<SaleState>((set, get) => ({
     }
   },
 
-  addItem: async (saleId, productId, qty = 1, guestId = null) => {
+  addItem: async (saleId, productId, qty = 1, guestId = null, couponCode = null) => {
     try {
       const sale = await api.post<SaleDTO>(`/sales/${saleId}/items`, {
         productId,
@@ -95,11 +99,23 @@ export const useSale = create<SaleState>((set, get) => ({
         guestId,
         // garçom deste aparelho: o item conta para ele, não para quem abriu a mesa
         operatorId: get().saleOperator?.id,
+        ...(couponCode ? { couponCode } : {}),
       })
       set({ currentSale: sale })
     } catch (err) {
       set({ error: (err as Error).message })
     }
+  },
+
+  // Lançam erro para a tela mostrar a mensagem (cupom inválido etc.)
+  applyCouponToItem: async (saleId, itemId, couponCode) => {
+    const sale = await api.patch<SaleDTO>(`/sales/${saleId}/items/${itemId}/coupon`, { couponCode })
+    set({ currentSale: sale })
+  },
+
+  linkCustomer: async (saleId, customerId) => {
+    const sale = await api.patch<SaleDTO>(`/sales/${saleId}/customer`, { customerId })
+    set({ currentSale: sale })
   },
 
   removeItem: async (saleId, itemId) => {
@@ -129,13 +145,13 @@ export const useSale = create<SaleState>((set, get) => ({
     }
   },
 
-  addGuest: async (saleId, name) => {
-    const sale = await api.post<SaleDTO>(`/sales/${saleId}/guests`, { name })
+  addGuest: async (saleId, name, customerId) => {
+    const sale = await api.post<SaleDTO>(`/sales/${saleId}/guests`, { name, ...(customerId !== undefined && { customerId }) })
     set({ currentSale: sale })
   },
 
-  renameGuest: async (saleId, guestId, name) => {
-    const sale = await api.patch<SaleDTO>(`/sales/${saleId}/guests/${guestId}`, { name })
+  renameGuest: async (saleId, guestId, name, customerId) => {
+    const sale = await api.patch<SaleDTO>(`/sales/${saleId}/guests/${guestId}`, { name, ...(customerId !== undefined && { customerId }) })
     set({ currentSale: sale })
   },
 

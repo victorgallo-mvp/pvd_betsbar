@@ -156,7 +156,7 @@ export const PrintService = {
       customerName: sale.customerName ?? null,
       customerAddress: sale.customerAddress ?? null,
       items: sale.items.map((i) => ({
-        name: i.product.name,
+        name: i.listPrice != null ? `${i.product.name} (cupom)` : i.product.name,
         qty: i.qty,
         unitPrice: Number(i.unitPrice),
         subtotal: Number(i.unitPrice) * i.qty,
@@ -223,7 +223,7 @@ export const PrintService = {
       const share = shares.guests.find((g) => g.guestId === guest.id)!
       const own = sale.items.filter((i) => i.guestId === guest.id)
       const items: PrintPayload['items'] = own.map((i) => ({
-        name: i.product.name, qty: i.qty, unitPrice: Number(i.unitPrice), subtotal: Number(i.unitPrice) * i.qty, guest: guest.name,
+        name: i.listPrice != null ? `${i.product.name} (cupom)` : i.product.name, qty: i.qty, unitPrice: Number(i.unitPrice), subtotal: Number(i.unitPrice) * i.qty, guest: guest.name,
       }))
       payload = {
         saleId: sale.id,
@@ -254,7 +254,7 @@ export const PrintService = {
         customerName: sale.customerName ?? null,
         customerAddress: sale.customerAddress ?? null,
         items: sale.items.map((i) => ({
-          name: i.product.name,
+          name: i.listPrice != null ? `${i.product.name} (cupom)` : i.product.name,
           qty: i.qty,
           unitPrice: Number(i.unitPrice),
           subtotal: Number(i.unitPrice) * i.qty,

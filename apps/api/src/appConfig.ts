@@ -29,7 +29,20 @@ export interface AppConfig {
     guests: boolean
     // Ticket de pedido (bebidas) na impressora do balcão, para produtos marcados "imprime no balcão"
     counterTickets: boolean
+    // CRM, cupons, estoque e alertas ao garçom (Bets). Vem SÓ da variável de ambiente
+    // FEATURE_CRM=true (o arquivo some a cada deploy no Railway; a variável não).
+    crm: boolean
+    // Várias fichas (submesas) no mesmo número de mesa. Variável FEATURE_SUBTABLES=true.
+    subTables: boolean
+    // Tela de pagamento nova em passos (quem, como, quanto). Variável FEATURE_PAYMENT_V2=true.
+    paymentV2: boolean
   }
+}
+
+const envFlag = (name: string) => process.env[name] === 'true' || process.env[name] === '1'
+// Chaves que só a variável de ambiente controla (ignoram o arquivo e o PATCH /config)
+function envFeatures() {
+  return { crm: envFlag('FEATURE_CRM'), subTables: envFlag('FEATURE_SUBTABLES'), paymentV2: envFlag('FEATURE_PAYMENT_V2') }
 }
 
 const DEFAULTS: AppConfig = {
@@ -41,21 +54,21 @@ const DEFAULTS: AppConfig = {
     port: 9100,
     width: 80,
   },
-  features: { guests: true, counterTickets: true },
+  features: { guests: true, counterTickets: true, crm: false, subTables: false, paymentV2: false },
 }
 
 export function readConfig(): AppConfig {
-  if (!existsSync(CONFIG_PATH)) return structuredClone(DEFAULTS)
+  if (!existsSync(CONFIG_PATH)) return { ...structuredClone(DEFAULTS), features: { ...DEFAULTS.features, ...envFeatures() } }
   try {
     const stored = JSON.parse(readFileSync(CONFIG_PATH, 'utf-8')) as Partial<AppConfig>
     return {
       establishment: { ...DEFAULTS.establishment, ...stored.establishment },
       printer: { ...DEFAULTS.printer, ...stored.printer },
       kitchenPrinter: { ...DEFAULTS.kitchenPrinter, ...stored.kitchenPrinter },
-      features: { ...DEFAULTS.features, ...stored.features },
+      features: { ...DEFAULTS.features, ...stored.features, ...envFeatures() },
     }
   } catch {
-    return structuredClone(DEFAULTS)
+    return { ...structuredClone(DEFAULTS), features: { ...DEFAULTS.features, ...envFeatures() } }
   }
 }
 
@@ -65,7 +78,7 @@ export function writeConfig(patch: Partial<AppConfig>): AppConfig {
     establishment: { ...current.establishment, ...patch.establishment },
     printer: { ...current.printer, ...patch.printer },
     kitchenPrinter: { ...current.kitchenPrinter, ...patch.kitchenPrinter },
-    features: { ...current.features, ...patch.features },
+    features: { ...current.features, ...patch.features, ...envFeatures() },
   }
   writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2), 'utf-8')
   return next

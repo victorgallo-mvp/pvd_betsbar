@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Plus, Pencil, Trash2, X, Check,
-  ShoppingBag, Tag, LayoutGrid, Users,
+  ShoppingBag, Tag, LayoutGrid, Users, Boxes,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { useFeatures } from '../lib/features'
+import { EstoqueTab } from '../components/EstoqueTab'
 
 // ─── Types ───────────────────────────────────────────────────
 
@@ -13,7 +15,7 @@ interface Product { id: string; categoryId: string; name: string; price: number;
 interface TableRow { id: string; number: number; status: string }
 interface UserRow { id: string; name: string; role: string; active: boolean }
 
-type Tab = 'produtos' | 'categorias' | 'mesas' | 'usuarios'
+type Tab = 'produtos' | 'categorias' | 'mesas' | 'usuarios' | 'estoque'
 
 const COLOR_PRESETS = ['#F59E0B','#3B82F6','#10B981','#6B7280','#EF4444','#8B5CF6','#EC4899','#F97316','#06B6D4','#84CC16']
 const ICON_OPTIONS = ['Star','Ticket','Flame','UtensilsCrossed','Coffee','ShoppingBasket','Beer','Sandwich','Pizza','Wine','Apple','ChefHat','Beef','Fish','Salad']
@@ -420,8 +422,9 @@ function UsuariosTab() {
 
 // ─── Main page ────────────────────────────────────────────────
 
-const TABS: { id: Tab; label: string; icon: typeof ShoppingBag }[] = [
+const TABS: { id: Tab; label: string; icon: typeof ShoppingBag; feature?: 'crm' }[] = [
   { id: 'produtos',   label: 'Produtos',   icon: ShoppingBag },
+  { id: 'estoque',    label: 'Estoque',    icon: Boxes, feature: 'crm' },
   { id: 'categorias', label: 'Categorias', icon: Tag },
   { id: 'mesas',      label: 'Mesas',      icon: LayoutGrid },
   { id: 'usuarios',   label: 'Usuários',   icon: Users },
@@ -429,6 +432,7 @@ const TABS: { id: Tab; label: string; icon: typeof ShoppingBag }[] = [
 
 export default function Cadastro() {
   const navigate = useNavigate()
+  const features = useFeatures()
   const [tab, setTab] = useState<Tab>('produtos')
   const [categories, setCategories] = useState<Category[]>([])
 
@@ -450,7 +454,7 @@ export default function Cadastro() {
 
       {/* Tab bar */}
       <div className="flex bg-slate-800 border-b border-slate-700 shrink-0">
-        {TABS.map(({ id, label, icon: Icon }) => (
+        {TABS.filter((t) => !t.feature || features[t.feature]).map(({ id, label, icon: Icon }) => (
           <button key={id} onClick={() => setTab(id)}
             className={`flex-1 flex flex-col items-center gap-1 py-2.5 text-xs font-medium touch-btn transition-colors ${
               tab === id ? 'text-emerald-400 border-b-2 border-emerald-400' : 'text-slate-500 hover:text-slate-300'
@@ -467,6 +471,7 @@ export default function Cadastro() {
         {tab === 'categorias' && <CategoriasTab />}
         {tab === 'mesas'      && <MesasTab />}
         {tab === 'usuarios'   && <UsuariosTab />}
+        {tab === 'estoque'    && <EstoqueTab />}
       </div>
     </div>
   )

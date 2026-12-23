@@ -1,5 +1,6 @@
 import type { WsMessage } from '@pdv/shared'
 import { useTables } from '../stores/useTables'
+import { useAlerts } from '../stores/useAlerts'
 import { track } from './diag'
 
 // Conexão única por aparelho com o /ws do servidor, para o app inteiro.
@@ -100,6 +101,9 @@ function connect() {
       if (msg.event === 'table_update') {
         useTables.getState().updateTable(msg.table)
         track('ws_table_update', { tableNumber: msg.table.number, status: msg.table.status })
+      } else if (msg.event === 'waiter_alert') {
+        useAlerts.getState().receive(msg.alert)
+        track('ws_waiter_alert', { alertId: msg.alert.id, tableNumber: msg.alert.tableNumber })
       }
     } catch {
       // ignora mensagem malformada (inclusive eventual eco do keepalive)

@@ -8,42 +8,49 @@ datasource db {
 }
 
 model User {
-  id           String        @id @default(cuid())
-  name         String
-  pin          String        // bcrypt hash
-  role         String        // 'admin' | 'operator' | 'waiter'
-  active       Boolean       @default(true)
-  createdAt    DateTime      @default(now())
-  sales        Sale[]
-  cashSessions CashSession[]
-  addedItems     SaleItem[] @relation("ItemAddedBy")
-  cancelledItems SaleItem[] @relation("ItemCancelledBy")
+  id             String        @id @default(cuid())
+  name           String
+  pin            String // bcrypt hash
+  role           String // 'admin' | 'operator' | 'waiter'
+  active         Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  sales          Sale[]
+  cashSessions   CashSession[]
+  addedItems     SaleItem[]    @relation("ItemAddedBy")
+  cancelledItems SaleItem[]    @relation("ItemCancelledBy")
 }
 
 model Category {
   id           String    @id @default(cuid())
   name         String
-  color        String    // hex color
-  icon         String    // lucide icon name
+  color        String // hex color
+  icon         String // lucide icon name
   displayOrder Int
   active       Boolean   @default(true)
   products     Product[]
 }
 
 model Product {
-  id              String     @id @default(cuid())
-  categoryId      String
-  category        Category   @relation(fields: [categoryId], references: [id])
-  name            String
-  price           Decimal
-  isFavorite      Boolean    @default(false)
-  sendToKitchen   Boolean    @default(true)
+  id             String          @id @default(cuid())
+  categoryId     String
+  category       Category        @relation(fields: [categoryId], references: [id])
+  name           String
+  price          Decimal
+  isFavorite     Boolean         @default(false)
+  sendToKitchen  Boolean         @default(true)
   // Ticket de pedido na impressora do balcão (bebidas para o barman)
-  sendToCounter   Boolean    @default(false)
+  sendToCounter  Boolean         @default(false)
   // Custo unitário (insumos) para margem de contribuição. Nulo = não levantado.
-  cost            Decimal?
-  active          Boolean    @default(true)
-  saleItems       SaleItem[]
+  cost           Decimal?
+  active         Boolean         @default(true)
+  // Estoque (Bets): só produtos com trackStock entram no controle e nos avisos
+  trackStock     Boolean         @default(false)
+  stockQty       Decimal         @default(0)
+  stockUnit      String          @default("un")
+  minStock       Decimal?
+  saleItems      SaleItem[]
+  stockLots      StockLot[]
+  stockMovements StockMovement[]
 }
 
 // Histórico de alterações de cadastro de produto (preço, custo, nome, ativo,
@@ -52,7 +59,7 @@ model ProductChange {
   id          String   @id @default(cuid())
   productId   String
   productName String
-  field       String   // 'created' | 'price' | 'cost' | 'name' | 'active' | 'deleted'
+  field       String // 'created' | 'price' | 'cost' | 'name' | 'active' | 'deleted'
   oldValue    String?
   newValue    String?
   changedAt   DateTime @default(now())
@@ -71,60 +78,75 @@ model Table {
 }
 
 model Sale {
-  id              String     @id @default(cuid())
-  type            String     // 'table' | 'counter' | 'delivery'
+  id              String        @id @default(cuid())
+  type            String // 'table' | 'counter' | 'delivery'
   tableId         String?
-  table           Table?     @relation(fields: [tableId], references: [id])
+  table           Table?        @relation(fields: [tableId], references: [id])
   peopleCount     Int?
-  openedAt        DateTime   @default(now())
+  openedAt        DateTime      @default(now())
   closedAt        DateTime?
   operatorId      String
-  operator        User       @relation(fields: [operatorId], references: [id])
-  status          String     @default("open") // 'open' | 'awaiting_payment' | 'paid' | 'cancelled'
-  subtotal        Decimal    @default(0)
-  discount        Decimal    @default(0)
-  surcharge       Decimal    @default(0)
-  total           Decimal    @default(0)
+  operator        User          @relation(fields: [operatorId], references: [id])
+  status          String        @default("open") // 'open' | 'awaiting_payment' | 'paid' | 'cancelled'
+  subtotal        Decimal       @default(0)
+  discount        Decimal       @default(0)
+  surcharge       Decimal       @default(0)
+  total           Decimal       @default(0)
   perPersonAmount Decimal?
   customerName    String?
   customerAddress String?
+  // CRM (Bets): cliente cadastrado vinculado à ficha. Nulo = sem vínculo (comportamento antigo).
+  customerId      String?
+  customer        Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
   items           SaleItem[]
   payments        Payment[]
   printJobs       PrintJob[]
   guests          SaleGuest[]
+  alerts          WaiterAlert[]
+
+  @@index([customerId])
+  @@index([tableId, status])
 }
 
 // Pessoa dentro de uma mesa (divisão por pessoa). Item/pagamento sem guestId
 // pertence à mesa (compartilhado), exatamente como antes da função existir.
 model SaleGuest {
-  id        String     @id @default(cuid())
-  saleId    String
-  sale      Sale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  name      String
-  position  Int        @default(0)
-  createdAt DateTime   @default(now())
-  items     SaleItem[]
-  payments  Payment[]
+  id         String     @id @default(cuid())
+  saleId     String
+  sale       Sale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  name       String
+  position   Int        @default(0)
+  createdAt  DateTime   @default(now())
+  // CRM (Bets): pessoa da mesa ligada a um cliente cadastrado (opcional)
+  customerId String?
+  customer   Customer?  @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items      SaleItem[]
+  payments   Payment[]
 
   @@index([saleId])
+  @@index([customerId])
 }
 
 model SaleItem {
-  id               String   @id @default(cuid())
+  id               String     @id @default(cuid())
   saleId           String
-  sale             Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale             Sale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
   productId        String
-  product          Product  @relation(fields: [productId], references: [id])
+  product          Product    @relation(fields: [productId], references: [id])
   qty              Int
-  unitPrice        Decimal  // price snapshot at time of sale
+  unitPrice        Decimal // price snapshot at time of sale
   unitCost         Decimal? // custo unitário no momento da venda (nulo se não cadastrado)
-  sentToProduction Boolean  @default(false)
+  // Cupom aplicado: unitPrice já é o preço com desconto; listPrice guarda o preço cheio
+  listPrice        Decimal?
+  couponId         String?
+  coupon           Coupon?    @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  sentToProduction Boolean    @default(false)
   sentAt           DateTime? // quando foi enviado à cozinha/balcão (lançado)
-  cancelled        Boolean  @default(false)
+  cancelled        Boolean    @default(false)
   cancelledAt      DateTime?
-  cancelReason     String?   // 'wrong_ficha' | 'customer' | 'kitchen' | 'other'
+  cancelReason     String? // 'wrong_ficha' | 'customer' | 'kitchen' | 'other'
   notes            String?
-  createdAt        DateTime @default(now())
+  createdAt        DateTime   @default(now())
   guestId          String?
   guest            SaleGuest? @relation(fields: [guestId], references: [id], onDelete: SetNull)
   // Quem lançou / cancelou o item (garçom do aparelho), para bonificação.
@@ -138,12 +160,12 @@ model SaleItem {
 }
 
 model Payment {
-  id     String   @id @default(cuid())
-  saleId String
-  sale   Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  method String   // 'cash' | 'debit' | 'credit' | 'pix' | 'voucher' | 'conta_receita'
-  amount Decimal
-  paidAt DateTime @default(now())
+  id      String     @id @default(cuid())
+  saleId  String
+  sale    Sale       @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  method  String // 'cash' | 'debit' | 'credit' | 'pix' | 'voucher' | 'conta_receita'
+  amount  Decimal
+  paidAt  DateTime   @default(now())
   guestId String?
   guest   SaleGuest? @relation(fields: [guestId], references: [id], onDelete: SetNull)
 }
@@ -172,10 +194,10 @@ model PrintJob {
   id           String    @id @default(cuid())
   saleId       String
   sale         Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  type         String    // 'kitchen' | 'receipt' | 'fiche'
+  type         String // 'kitchen' | 'receipt' | 'fiche'
   status       String    @default("pending") // 'pending' | 'printed' | 'skipped'
-  triggerEvent String    // 'item_added' | 'payment_confirmed'
-  payload      String    // JSON with print data
+  triggerEvent String // 'item_added' | 'payment_confirmed'
+  payload      String // JSON with print data
   printedAt    DateTime?
   createdAt    DateTime  @default(now())
   // Diagnóstico da impressão (ver routes/print.ts)
@@ -189,15 +211,15 @@ model PrintJob {
 // e do agente de impressão (source=agent). Só inserção; consultado via /diag.
 model DiagEvent {
   id           String    @id @default(cuid())
-  source       String    // 'client' | 'api' | 'agent'
-  type         String    // ex: 'request', 'tap', 'nav', 'sale.item_added', 'print.failed'
+  source       String // 'client' | 'api' | 'agent'
+  type         String // ex: 'request', 'tap', 'nav', 'sale.item_added', 'print.failed'
   deviceId     String?
   operatorId   String?
   saleId       String?
   tableNumber  Int?
-  screenSaleId String?   // venda que a tela do aparelho exibia no momento
+  screenSaleId String? // venda que a tela do aparelho exibia no momento
   route        String?
-  data         String?   // JSON livre
+  data         String? // JSON livre
   clientTs     DateTime? // horário no aparelho (pode diferir do servidor)
   createdAt    DateTime  @default(now())
 
@@ -205,4 +227,140 @@ model DiagEvent {
   @@index([saleId])
   @@index([deviceId, createdAt])
   @@index([type, createdAt])
+}
+
+// ─── CRM / cupons / estoque / alertas (Bets) ─────────────────────────────────
+
+model Customer {
+  id           String            @id @default(cuid())
+  name         String
+  phone        String            @unique // só dígitos, com DDI (55DDDNÚMERO)
+  nickname     String?
+  notes        String?
+  birthday     DateTime?
+  consentPromo Boolean           @default(false) // aceita receber mensagens/promoções
+  consentAt    DateTime?
+  active       Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  sales        Sale[]
+  guests       SaleGuest[]
+  coupons      Coupon[]
+  messages     CustomerMessage[]
+}
+
+model PromoRule {
+  id              String   @id @default(cuid())
+  name            String
+  type            String // 'percent' | 'amount' | 'cost_price' | 'fixed_price'
+  value           Decimal? // % ou R$ conforme o tipo; nulo para cost_price
+  productId       String? // alvo: produto específico
+  categoryId      String? // ou categoria; ambos nulos = qualquer produto
+  trigger         String   @default("manual") // 'manual' | 'signup' | 'winback'
+  validDays       Int      @default(30) // validade do cupom gerado
+  maxUses         Int      @default(1) // usos por cupom
+  messageTemplate String? // texto da mensagem ({nome} {cupom} {item} {validade})
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  coupons         Coupon[]
+}
+
+model Coupon {
+  id         String            @id @default(cuid())
+  code       String            @unique
+  ruleId     String
+  rule       PromoRule         @relation(fields: [ruleId], references: [id])
+  customerId String?
+  customer   Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  origin     String            @default("manual") // 'manual' | 'signup' | 'winback'
+  status     String            @default("active") // 'active' | 'used' | 'expired' | 'cancelled'
+  uses       Int               @default(0)
+  expiresAt  DateTime?
+  usedAt     DateTime?
+  usedSaleId String?
+  createdAt  DateTime          @default(now())
+  items      SaleItem[]
+  messages   CustomerMessage[]
+
+  @@index([customerId])
+  @@index([status])
+}
+
+model CustomerMessage {
+  id          String    @id @default(cuid())
+  customerId  String
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  channel     String    @default("whatsapp")
+  campaign    String // 'welcome' | 'winback' | 'manual'
+  body        String
+  couponId    String?
+  coupon      Coupon?   @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  status      String    @default("pending") // 'pending' | 'sent' | 'failed' | 'skipped'
+  scheduledAt DateTime  @default(now())
+  sentAt      DateTime?
+  sentBy      String?
+  error       String?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, scheduledAt])
+  @@index([customerId, createdAt])
+}
+
+model WaiterAlert {
+  id                 String    @id @default(cuid())
+  saleId             String
+  sale               Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  tableNumber        Int?
+  type               String    @default("upsell_food")
+  message            String
+  suggestedProductId String?
+  operatorId         String? // garçom alvo (quem abriu / lançou por último)
+  status             String    @default("pending") // 'pending' | 'offered' | 'declined' | 'dismissed' | 'converted'
+  createdAt          DateTime  @default(now())
+  respondedAt        DateTime?
+  respondedById      String?
+  convertedAt        DateTime?
+
+  @@index([status])
+  @@index([saleId])
+}
+
+model StockLot {
+  id         String          @id @default(cuid())
+  productId  String
+  product    Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  qty        Decimal // restante
+  initialQty Decimal
+  unitCost   Decimal?
+  expiresAt  DateTime?
+  receivedAt DateTime        @default(now())
+  note       String?
+  movements  StockMovement[]
+
+  @@index([productId, expiresAt])
+}
+
+model StockMovement {
+  id         String    @id @default(cuid())
+  productId  String
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  lotId      String?
+  lot        StockLot? @relation(fields: [lotId], references: [id], onDelete: SetNull)
+  type       String // 'in' | 'sale' | 'cancel' | 'adjust' | 'loss'
+  qty        Decimal // positivo entra, negativo sai
+  saleItemId String?
+  userId     String?
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  @@index([productId, createdAt])
+  @@index([type, createdAt])
+}
+
+// Configurações persistidas no banco (o pdv-config.json some a cada deploy no Railway)
+model Setting {
+  key       String   @id
+  value     String // JSON
+  updatedAt DateTime @updatedAt
 }

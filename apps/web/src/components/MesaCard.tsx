@@ -33,7 +33,7 @@ export function MesaCard({ table, onClick, compact = false }: Props) {
       onClick={onClick}
       className={`
         ${style}
-        border-2 rounded-xl flex flex-col items-center justify-center
+        border-2 rounded-xl flex flex-col items-center justify-center relative
         touch-btn aspect-square
         transition-colors duration-150
         ${compact ? 'p-1.5 min-w-[60px]' : 'p-3 min-w-[80px]'}
@@ -56,6 +56,9 @@ export function MesaCard({ table, onClick, compact = false }: Props) {
       )}
       {table.status === 'awaiting_payment' && (
         <span className={`font-semibold opacity-90 ${compact ? 'text-[8px]' : 'text-[10px]'}`}>conta</span>
+      )}
+      {isActive && (table.salesCount ?? 1) > 1 && (
+        <span className={`absolute top-1 right-1 bg-sky-600 text-white font-bold rounded-full px-1.5 ${compact ? 'text-[8px]' : 'text-[10px]'}`}>{table.salesCount} fichas</span>
       )}
     </button>
   )

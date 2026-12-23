@@ -6,6 +6,10 @@ import { PrintService } from './PrintService.js'
 import { Diag } from './DiagService.js'
 import { ctx } from '../lib/reqContext.js'
 import { readConfig } from '../appConfig.js'
+import { featureOn } from '../lib/features.js'
+import { PromoService } from './PromoService.js'
+import { AlertService } from './AlertService.js'
+import { StockService } from './StockService.js'
 
 // Comanda já paga/cancelada: nada mais entra nela. A rota devolve 409 com esta mensagem.
 export class SaleClosedError extends Error {
@@ -29,16 +33,17 @@ type SaleRow = Prisma.SaleGetPayload<{
   include: {
     operator: true
     table: true
-    items: { include: { product: true; addedBy: { select: { id: true; name: true } } } }
+    items: { include: { product: true; addedBy: { select: { id: true; name: true } }; coupon: { select: { code: true } } } }
     payments: true
     guests: true
     printJobs: { select: { createdAt: true } }
+    customer: { select: { id: true; phone: true } }
   }
 }>
 
 // --- DTO mappers ---
 
-function tableToDTO(t: TableRow, customerName: string | null = null) {
+function tableToDTO(t: TableRow, customerName: string | null = null, salesCount?: number) {
   return {
     id: t.id,
     number: t.number,
@@ -46,6 +51,7 @@ function tableToDTO(t: TableRow, customerName: string | null = null) {
     openedAt: t.openedAt?.toISOString() ?? null,
     peopleCount: t.peopleCount,
     customerName,
+    ...(salesCount !== undefined && { salesCount }),
   }
 }
 
@@ -68,6 +74,8 @@ function saleToDTO(s: SaleRow) {
     perPersonAmount: s.perPersonAmount != null ? Number(s.perPersonAmount) : null,
     customerName: s.customerName,
     customerAddress: s.customerAddress,
+    customerId: s.customerId ?? null,
+    customerPhone: s.customer?.phone ?? null,
     firstItemAt: s.items.length ? new Date(Math.min(...s.items.map((i) => i.createdAt.getTime()))).toISOString() : null,
     lastItemAt: s.items.length ? new Date(Math.max(...s.items.map((i) => i.createdAt.getTime()))).toISOString() : null,
     billRequestedAt: s.printJobs?.[0]?.createdAt.toISOString() ?? null,
@@ -78,6 +86,8 @@ function saleToDTO(s: SaleRow) {
       qty: i.qty,
       unitPrice: Number(i.unitPrice),
       unitCost: i.unitCost == null ? null : Number(i.unitCost),
+      listPrice: i.listPrice == null ? null : Number(i.listPrice),
+      couponCode: i.coupon?.code ?? null,
       subtotal: Number(i.unitPrice) * i.qty,
       sentToProduction: i.sentToProduction,
       sentAt: i.sentAt?.toISOString() ?? null,
@@ -101,16 +111,17 @@ function saleToDTO(s: SaleRow) {
     })),
     guests: [...s.guests]
       .sort((a, b) => a.position - b.position || a.createdAt.getTime() - b.createdAt.getTime())
-      .map((g) => ({ id: g.id, name: g.name, position: g.position })),
+      .map((g) => ({ id: g.id, name: g.name, position: g.position, customerId: g.customerId ?? null })),
   }
 }
 
 const saleInclude = {
   operator: true,
   table: true,
-  items: { include: { product: true, addedBy: { select: { id: true, name: true } } } },
+  items: { include: { product: true, addedBy: { select: { id: true, name: true } }, coupon: { select: { code: true } } } },
   payments: true,
   guests: true,
+  customer: { select: { id: true, phone: true } },
   printJobs: { where: { triggerEvent: 'bill_requested' }, select: { createdAt: true }, orderBy: { createdAt: 'asc' as const }, take: 1 },
 } as const
 
@@ -157,6 +168,23 @@ export function buildCounterTicket(input: {
   }
 }
 
+// Libera a mesa ao fechar uma ficha. Com submesas ligadas, só libera quando não
+// sobra outra ficha ativa no mesmo número; sem a chave, libera sempre (como antes).
+async function freeTableIfIdle(tx: Prisma.TransactionClient, tableId: string, closingSaleId: string) {
+  if (featureOn('subTables')) {
+    const others = await tx.sale.findMany({
+      where: { tableId, status: { in: ['open', 'awaiting_payment'] }, NOT: { id: closingSaleId } },
+      select: { customerName: true }, orderBy: { openedAt: 'asc' },
+    })
+    if (others.length > 0) {
+      const t = await tx.table.findUniqueOrThrow({ where: { id: tableId } })
+      return tableToDTO(t, others[0]?.customerName ?? null, others.length)
+    }
+  }
+  const t = await tx.table.update({ where: { id: tableId }, data: { status: 'free', openedAt: null, peopleCount: null } })
+  return tableToDTO(t)
+}
+
 // --- Service ---
 
 export const SaleService = {
@@ -168,12 +196,22 @@ export const SaleService = {
         sales: {
           where: { status: { in: ['open', 'awaiting_payment'] } },
           select: { customerName: true },
-          orderBy: { openedAt: 'desc' as const },
-          take: 1,
+          orderBy: { openedAt: 'asc' as const },
         },
       },
     })
-    return rows.map((t) => tableToDTO(t, t.sales[0]?.customerName ?? null))
+    // Submesas: nome da ficha mais antiga no cartão + quantas fichas há (1 = igual a antes)
+    return rows.map((t) => tableToDTO(t, t.sales[0]?.customerName ?? null, t.sales.length || undefined))
+  },
+
+  // Todas as fichas ativas de uma mesa (submesas). Sem a chave, é no máximo uma.
+  async getActiveSalesForTable(tableId: string) {
+    const sales = await prisma.sale.findMany({
+      where: { tableId, status: { in: ['open', 'awaiting_payment'] } },
+      include: saleInclude,
+      orderBy: { openedAt: 'asc' },
+    })
+    return sales.map(saleToDTO)
   },
 
   // Categories
@@ -209,11 +247,17 @@ export const SaleService = {
     operatorId: string
     customerName?: string
     customerAddress?: string
-    guests?: string[]
+    guests?: (string | { name: string; customerId?: string | null })[]
+    customerId?: string | null
+    // Submesas: abrir outra ficha no mesmo número, mesmo já havendo ficha ativa
+    newTab?: boolean
   }) {
+    const guestRows = (input.guests ?? []).map((g, position) => typeof g === 'string' ? { name: g, position } : { name: g.name, position, customerId: featureOn('crm') ? g.customerId ?? null : null })
     // Idempotência: se a mesa já tem venda ativa, retorna ela em vez de duplicar.
     // (Evita vendas órfãs quando o cliente tem estado desatualizado ou re-tenta após timeout.)
-    if (input.tableId) {
+    // Exceção: submesa pedida explicitamente com a chave ligada.
+    const openingSubTable = !!input.tableId && input.newTab === true && featureOn('subTables')
+    if (input.tableId && !openingSubTable) {
       const existing = await prisma.sale.findFirst({
         where: { tableId: input.tableId, status: { in: ['open', 'awaiting_payment'] } },
         include: saleInclude,
@@ -245,31 +289,33 @@ export const SaleService = {
           operatorId: input.operatorId,
           customerName: input.customerName ?? null,
           customerAddress: input.customerAddress ?? null,
+          customerId: input.customerId ?? null,
           status: 'open',
-          ...(input.guests && input.guests.length > 0 && {
-            guests: { create: input.guests.map((name, position) => ({ name, position })) },
+          ...(guestRows.length > 0 && {
+            guests: { create: guestRows },
           }),
         },
         include: saleInclude,
       })
       if (input.tableId) {
-        table = await tx.table.update({
-          where: { id: input.tableId },
-          data: { status: 'open', openedAt: new Date() },
-        })
+        // Submesa: a mesa já está aberta; não mexe no openedAt da primeira ficha
+        table = openingSubTable
+          ? await tx.table.update({ where: { id: input.tableId }, data: { status: 'open' } })
+          : await tx.table.update({ where: { id: input.tableId }, data: { status: 'open', openedAt: new Date() } })
       }
       return s
     })
 
     if (table) {
-      broadcast({ event: 'table_update', table: tableToDTO(table, input.customerName ?? null) })
+      const count = openingSubTable ? await prisma.sale.count({ where: { tableId: input.tableId, status: { in: ['open', 'awaiting_payment'] } } }) : undefined
+      broadcast({ event: 'table_update', table: tableToDTO(table, input.customerName ?? null, count) })
     }
 
     Diag.log({
       type: 'sale.opened',
       saleId: sale.id,
       tableNumber: sale.table?.number ?? null,
-      data: { saleType: input.type, customerName: input.customerName ?? null, operatorId: input.operatorId, guests: input.guests ?? [] },
+      data: { saleType: input.type, customerName: input.customerName ?? null, operatorId: input.operatorId, guests: guestRows.map((g) => g.name), guestCustomers: guestRows.filter((g) => g.customerId).length, customerId: input.customerId ?? null, subTable: openingSubTable },
     })
     return saleToDTO(sale)
   },
@@ -303,7 +349,7 @@ export const SaleService = {
   },
 
   // Add item — merges if same product is not yet sent to production
-  async addItem(saleId: string, input: { productId: string; qty: number; guestId?: string | null; operatorId?: string }) {
+  async addItem(saleId: string, input: { productId: string; qty: number; guestId?: string | null; operatorId?: string; couponCode?: string }) {
     // Trava: comanda fechada (paga/cancelada) não recebe item. Parciais por pessoa não
     // fecham a venda, então continuam permitidos até a soma dos pagamentos bater o total.
     const current = await prisma.sale.findUniqueOrThrow({ where: { id: saleId }, select: { status: true, table: { select: { number: true } } } })
@@ -316,18 +362,34 @@ export const SaleService = {
     const guestId = guest?.id ?? null
     const actor = await actingOperator(input.operatorId)
 
-    // Só junta com item pendente da MESMA pessoa (ou da mesa)
-    const existing = await prisma.saleItem.findFirst({
-      where: { saleId, productId: input.productId, sentToProduction: false, cancelled: false, guestId },
+    // Cupom (Bets): item sai em linha própria com preço de cupom; nunca junta com item sem cupom
+    const useCoupon = !!input.couponCode && featureOn('crm')
+
+    // Só junta com item pendente da MESMA pessoa (ou da mesa), e só sem cupom
+    const existing = useCoupon ? null : await prisma.saleItem.findFirst({
+      where: { saleId, productId: input.productId, sentToProduction: false, cancelled: false, guestId, couponId: null },
     })
 
     let itemId: string
+    let couponInfo: { code: string; unitPrice: number; listPrice: number } | null = null
     if (existing) {
       await prisma.saleItem.update({
         where: { id: existing.id },
         data: { qty: existing.qty + input.qty },
       })
       itemId = existing.id
+    } else if (useCoupon) {
+      const created = await prisma.$transaction(async (tx) => {
+        const applied = await PromoService.apply(tx, input.couponCode!, saleId, product)
+        couponInfo = { code: applied.code, unitPrice: applied.unitPrice, listPrice: applied.listPrice }
+        return tx.saleItem.create({
+          data: {
+            saleId, productId: input.productId, qty: input.qty, unitPrice: applied.unitPrice, listPrice: applied.listPrice, couponId: applied.couponId,
+            unitCost: product.cost, guestId, addedById: actor?.id ?? null,
+          },
+        })
+      })
+      itemId = created.id
     } else {
       const created = await prisma.saleItem.create({
         data: { saleId, productId: input.productId, qty: input.qty, unitPrice: product.price, unitCost: product.cost, guestId, addedById: actor?.id ?? null },
@@ -336,6 +398,9 @@ export const SaleService = {
     }
 
     const result = await SaleService.recalcAndGet(saleId)
+    if (couponInfo) Diag.log({ type: 'promo.coupon_applied', saleId, tableNumber: result.tableNumber, data: { itemId, productId: input.productId, ...(couponInfo as object) } })
+    // Alerta "só bebida": entrou item de cozinha numa ficha com alerta aberto = conversão
+    if (product.sendToKitchen) void AlertService.markConverted(saleId)
     Diag.log({
       type: 'sale.item_added',
       saleId,
@@ -350,6 +415,27 @@ export const SaleService = {
     if (result.status !== 'open' && result.status !== 'awaiting_payment') {
       Diag.log({ type: 'conflict.item_on_closed_sale', saleId, tableNumber: result.tableNumber, data: { itemId, status: result.status } })
     }
+    return result
+  },
+
+  // Aplica cupom a um item ainda não enviado (Bets). Item com qty>1 é dividido: 1 unidade com cupom.
+  async applyCouponToItem(saleId: string, itemId: string, couponCode: string) {
+    const item = await prisma.saleItem.findUniqueOrThrow({ where: { id: itemId }, include: { product: true } })
+    if (item.saleId !== saleId) throw new Error('Item não pertence a esta venda')
+    if (item.cancelled) throw new Error('Item cancelado')
+    if (item.couponId) throw new Error('Este item já tem cupom')
+    if (item.sentToProduction) throw new Error('Item já enviado: aplique o cupom lançando o item de novo com o código')
+    await prisma.$transaction(async (tx) => {
+      const applied = await PromoService.apply(tx, couponCode, saleId, item.product)
+      if (item.qty > 1) {
+        await tx.saleItem.update({ where: { id: itemId }, data: { qty: item.qty - 1 } })
+        await tx.saleItem.create({ data: { saleId, productId: item.productId, qty: 1, unitPrice: applied.unitPrice, listPrice: applied.listPrice, couponId: applied.couponId, unitCost: item.unitCost, guestId: item.guestId, addedById: item.addedById } })
+      } else {
+        await tx.saleItem.update({ where: { id: itemId }, data: { unitPrice: applied.unitPrice, listPrice: applied.listPrice, couponId: applied.couponId } })
+      }
+    })
+    const result = await SaleService.recalcAndGet(saleId)
+    Diag.log({ type: 'promo.coupon_applied', saleId, tableNumber: result.tableNumber, data: { itemId, productId: item.productId, code: couponCode, existingItem: true } })
     return result
   },
 
@@ -378,24 +464,26 @@ export const SaleService = {
   },
 
   // Pessoas da mesa
-  async addGuest(saleId: string, name: string) {
+  async addGuest(saleId: string, name: string, customerId?: string | null) {
     const sale = await prisma.sale.findUniqueOrThrow({ where: { id: saleId }, include: { guests: true, table: true } })
     if (sale.status !== 'open' && sale.status !== 'awaiting_payment') throw new Error('Venda já encerrada')
     if (sale.guests.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
       throw new Error(`Já existe "${name}" nesta mesa`)
     }
     const position = sale.guests.reduce((m, g) => Math.max(m, g.position), -1) + 1
-    const guest = await prisma.saleGuest.create({ data: { saleId, name, position } })
-    Diag.log({ type: 'sale.guest_added', saleId, tableNumber: sale.table?.number ?? null, data: { guestId: guest.id, name, position, guestsAfter: sale.guests.length + 1 } })
+    const linked = featureOn('crm') ? customerId ?? null : null
+    const guest = await prisma.saleGuest.create({ data: { saleId, name, position, customerId: linked } })
+    Diag.log({ type: 'sale.guest_added', saleId, tableNumber: sale.table?.number ?? null, data: { guestId: guest.id, name, position, guestsAfter: sale.guests.length + 1, customerId: linked } })
     return SaleService.getSale(saleId)
   },
 
-  async renameGuest(saleId: string, guestId: string, name: string) {
+  // customerId: undefined = não mexe; null = desvincula; string = vincula (CRM)
+  async renameGuest(saleId: string, guestId: string, name: string, customerId?: string | null) {
     const guest = await assertGuest(saleId, guestId)
     if (!guest) throw new Error('Pessoa não encontrada')
-    await prisma.saleGuest.update({ where: { id: guestId }, data: { name } })
+    await prisma.saleGuest.update({ where: { id: guestId }, data: { name, ...(customerId !== undefined && featureOn('crm') && { customerId }) } })
     const result = await SaleService.getSale(saleId)
-    Diag.log({ type: 'sale.guest_renamed', saleId, tableNumber: result.tableNumber, data: { guestId, from: guest.name, to: name } })
+    Diag.log({ type: 'sale.guest_renamed', saleId, tableNumber: result.tableNumber, data: { guestId, from: guest.name, to: name, customerId: customerId === undefined ? 'unchanged' : customerId } })
     return result
   },
 
@@ -518,14 +606,11 @@ export const SaleService = {
       })
 
       if (!sale.tableId) return null
-      return tx.table.update({
-        where: { id: sale.tableId },
-        data: { status: 'free', openedAt: null, peopleCount: null },
-      })
+      return freeTableIfIdle(tx, sale.tableId, saleId)
     })
 
     if (freedTable) {
-      broadcast({ event: 'table_update', table: tableToDTO(freedTable) })
+      broadcast({ event: 'table_update', table: freedTable })
     }
 
     Diag.log({ type: 'sale.payment', saleId, tableNumber: (diag.tableNumber as number | null) ?? null, data: diag })
@@ -600,14 +685,11 @@ export const SaleService = {
       })
 
       if (!sale.tableId) return null
-      return tx.table.update({
-        where: { id: sale.tableId },
-        data: { status: 'free', openedAt: null, peopleCount: null },
-      })
+      return freeTableIfIdle(tx, sale.tableId, saleId)
     })
 
     if (freedTable) {
-      broadcast({ event: 'table_update', table: tableToDTO(freedTable) })
+      broadcast({ event: 'table_update', table: freedTable })
     }
     Diag.log({ type: 'sale.cancelled', saleId, tableNumber: (diag.tableNumber as number | null) ?? null, data: diag })
   },
@@ -625,6 +707,7 @@ export const SaleService = {
     const actor = await actingOperator(operatorId)
 
     await prisma.saleItem.update({ where: { id: itemId }, data: { cancelled: true, cancelledById: actor?.id ?? null, cancelledAt: new Date(), cancelReason: reason ?? null } })
+    void StockService.returnCancelledItem(itemId, reason)
 
     Diag.log({
       type: 'sale.item_cancelled',

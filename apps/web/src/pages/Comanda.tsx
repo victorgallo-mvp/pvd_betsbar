@@ -2,17 +2,18 @@ import { useEffect, useState, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft, Check, Receipt, X, Pencil,
-  Plus, Minus, ArrowRightLeft, CheckCheck, ShoppingCart, List, DoorOpen, Loader, Users, UserPlus, Trash2,
+  Plus, Minus, ArrowRightLeft, CheckCheck, ShoppingCart, List, DoorOpen, Loader, Users, UserPlus, Trash2, Ticket, UserCheck, Search, Wallet,
 } from 'lucide-react'
 import { useSale } from '../stores/useSale'
 import { useDevice } from '../hooks/useDevice'
-import type { CategoryDTO, ProductDTO, SaleItemDTO, SaleGuestDTO } from '@pdv/shared'
+import type { CategoryDTO, ProductDTO, SaleItemDTO, SaleGuestDTO, CouponPreviewDTO, CustomerDTO } from '@pdv/shared'
 import { CANCEL_REASON_LABEL } from '@pdv/shared'
 import type { CancelReason } from '@pdv/shared'
 import { computeShares } from '@pdv/shared'
 import { api } from '../lib/api'
 import { track } from '../lib/diag'
 import { useFeatures } from '../lib/features'
+import { CustomerPicker } from '../components/CustomerPicker'
 
 
 function fmtBRL(n: number) {
@@ -144,26 +145,42 @@ function FecharMesaDialog({ onConfirm, onClose }: { onConfirm: () => void; onClo
 
 // ── Divisão por pessoa ────────────────────────────────────────
 
-function GuestNameDialog({ title, current, onSave, onRemove, onClose }: {
+function GuestNameDialog({ title, current, currentCustomerId, crm, onSave, onRemove, onClose, onWelcome }: {
   title: string
   current?: string
-  onSave: (name: string) => Promise<void>
+  currentCustomerId?: string | null
+  crm?: boolean
+  // customerId: undefined = não mexe; null = desvincula; string = vincula
+  onSave: (name: string, customerId?: string | null) => Promise<void>
   onRemove?: () => Promise<void>
   onClose: () => void
+  onWelcome?: (code: string) => void
 }) {
   const [value, setValue] = useState(current ?? '')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [linked, setLinked] = useState<CustomerDTO | null>(null)
+  const [touchedLink, setTouchedLink] = useState(false)
+  // Pessoa já vinculada: carrega o cliente para mostrar
+  useEffect(() => {
+    if (crm && currentCustomerId) api.get<CustomerDTO>(`/customers/${currentCustomerId}`).then(setLinked).catch(() => null)
+  }, [crm, currentCustomerId])
   const submit = async () => {
     const name = value.trim()
     if (!name) { setErr('Digite um nome'); return }
     setBusy(true)
-    try { await onSave(name) } catch (e) { setErr((e as Error).message); setBusy(false) }
+    try { await onSave(name, crm && touchedLink ? (linked?.id ?? null) : undefined) } catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
       <div className="bg-slate-800 rounded-2xl p-6 w-80 shadow-2xl border border-slate-700">
         <h2 className="text-lg font-bold text-slate-100 mb-4">{title}</h2>
+        {crm ? (
+          <div className="mb-2">
+            <CustomerPicker value={value} onChange={(v) => { setValue(v); setErr('') }} linked={linked} autoFocus placeholder="Nome (busca no cadastro)" onEnter={submit}
+              onLink={(c, code) => { setLinked(c); setTouchedLink(true); if (code) onWelcome?.(code) }} />
+          </div>
+        ) : (
         <input
           type="text"
           value={value}
@@ -174,6 +191,7 @@ function GuestNameDialog({ title, current, onSave, onRemove, onClose }: {
           maxLength={40}
           className="w-full bg-slate-700 border border-slate-600 rounded-xl px-4 py-3 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500 text-sm mb-2"
         />
+        )}
         {err && <p className="text-rose-400 text-xs mb-2">{err}</p>}
         <div className="flex gap-3 mt-2">
           <button onClick={onClose} className="flex-1 py-2 rounded-xl bg-slate-700 text-slate-300 touch-btn">Voltar</button>
@@ -270,6 +288,96 @@ function ContaDialog({ guests, shares, onPick, onClose }: {
   )
 }
 
+// ── Cupom (Bets) ──────────────────────────────────────────────
+// Digita o código → servidor diz o que ele faz e se vale aqui. Se a regra é de um
+// produto, oferece lançar esse produto direto; senão "arma" o cupom para o próximo item.
+function CupomDialog({ saleId, onArm, onAddProduct, onClose }: {
+  saleId: string
+  onArm: (code: string, preview: CouponPreviewDTO) => void
+  onAddProduct: (productId: string, code: string) => Promise<void>
+  onClose: () => void
+}) {
+  const [code, setCode] = useState('')
+  const [preview, setPreview] = useState<CouponPreviewDTO | null>(null)
+  const [busy, setBusy] = useState(false)
+  const check = async () => {
+    const c = code.trim().toUpperCase()
+    if (c.length < 4) return
+    setBusy(true)
+    try { setPreview(await api.get<CouponPreviewDTO>(`/promos/coupons/${encodeURIComponent(c)}/preview?saleId=${saleId}`)) }
+    catch (e) { setPreview({ valid: false, reason: (e as Error).message, code: c, ruleName: '', type: 'percent', value: null, productId: null, productName: null, categoryId: null, categoryName: null, customerName: null, expiresAt: null }) }
+    finally { setBusy(false) }
+  }
+  const what = preview ? (preview.type === 'percent' ? `${preview.value}% de desconto` : preview.type === 'amount' ? `R$ ${preview.value} de desconto` : preview.type === 'fixed_price' ? `por R$ ${preview.value}` : 'a preço de custo') : ''
+  const on = preview ? (preview.productName ? `em ${preview.productName.trim()}` : preview.categoryName ? `em qualquer item de ${preview.categoryName.trim()}` : 'em qualquer item') : ''
+  return (
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+      <div className="bg-slate-800 rounded-2xl p-6 w-80 shadow-2xl border border-slate-700">
+        <h2 className="text-lg font-bold text-slate-100 mb-1 flex items-center gap-2"><Ticket size={18} className="text-sky-400" /> Cupom</h2>
+        <p className="text-slate-500 text-xs mb-3">Código que o cliente recebeu (6 letras/números).</p>
+        <div className="flex gap-2 mb-3">
+          <input value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); setPreview(null) }} onKeyDown={(e) => e.key === 'Enter' && check()} autoFocus maxLength={10} placeholder="ABC123"
+            className="flex-1 bg-slate-700 border border-slate-600 rounded-xl px-4 py-3 text-slate-100 font-mono text-xl tracking-widest text-center uppercase focus:outline-none focus:border-sky-500" />
+          <button onClick={check} disabled={busy || code.trim().length < 4} className="px-4 rounded-xl bg-sky-700 text-white font-bold touch-btn disabled:opacity-40"><Search size={18} /></button>
+        </div>
+        {preview && !preview.valid && <p className="text-rose-400 text-sm mb-3">{preview.reason}</p>}
+        {preview && preview.valid && (
+          <div className="bg-emerald-900/40 border border-emerald-700 rounded-xl p-3 mb-3 text-sm">
+            <div className="text-emerald-200 font-semibold">{preview.ruleName}</div>
+            <div className="text-emerald-100">{what} {on}</div>
+            {preview.customerName && <div className="text-xs text-emerald-300 mt-1">cupom de {preview.customerName}</div>}
+          </div>
+        )}
+        <div className="flex flex-col gap-2">
+          {preview?.valid && preview.productId && (
+            <button onClick={async () => { await onAddProduct(preview.productId!, preview.code); onClose() }} className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold touch-btn">Lançar {preview.productName?.trim()} com cupom</button>
+          )}
+          {preview?.valid && !preview.productId && (
+            <button onClick={() => { onArm(preview.code, preview); onClose() }} className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold touch-btn">Usar no próximo item que eu tocar</button>
+          )}
+          <button onClick={onClose} className="w-full py-2 rounded-xl bg-slate-700 text-slate-300 touch-btn">Voltar</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Cliente da ficha (Bets) ───────────────────────────────────
+function ClienteDialog({ currentId, onLink, onClose }: { currentId: string | null; onLink: (customerId: string | null) => Promise<void>; onClose: () => void }) {
+  const [q, setQ] = useState('')
+  const [list, setList] = useState<CustomerDTO[]>([])
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    if (q.trim().length < 2) { setList([]); return }
+    const t = setTimeout(() => api.get<CustomerDTO[]>(`/customers?q=${encodeURIComponent(q.trim())}&limit=6`).then(setList).catch(() => setList([])), 250)
+    return () => clearTimeout(t)
+  }, [q])
+  const link = async (id: string | null) => { try { await onLink(id); onClose() } catch (e) { setErr((e as Error).message) } }
+  return (
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+      <div className="bg-slate-800 rounded-2xl p-6 w-80 shadow-2xl border border-slate-700">
+        <h2 className="text-lg font-bold text-slate-100 mb-3 flex items-center gap-2"><UserCheck size={18} className="text-sky-400" /> Cliente da ficha</h2>
+        <input value={q} onChange={(e) => setQ(e.target.value)} autoFocus placeholder="Nome, apelido ou telefone"
+          className="w-full bg-slate-700 border border-slate-600 rounded-xl px-4 py-3 text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:border-sky-500 mb-2" />
+        <div className="flex flex-col gap-1.5 max-h-60 overflow-y-auto mb-3">
+          {list.map((c) => (
+            <button key={c.id} onClick={() => link(c.id)} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-left touch-btn">
+              <span className="text-sm text-slate-100 font-medium flex-1 truncate">{c.name}</span>
+              <span className="text-[10px] text-slate-400">{c.visits} visita{c.visits === 1 ? '' : 's'}</span>
+            </button>
+          ))}
+          {q.trim().length >= 2 && list.length === 0 && <p className="text-slate-500 text-xs px-1">Ninguém com esse nome. Cadastre em Clientes ou na abertura da mesa.</p>}
+        </div>
+        {err && <p className="text-rose-400 text-xs mb-2">{err}</p>}
+        <div className="flex gap-2">
+          <button onClick={onClose} className="flex-1 py-2 rounded-xl bg-slate-700 text-slate-300 touch-btn">Voltar</button>
+          {currentId && <button onClick={() => link(null)} className="flex-1 py-2 rounded-xl bg-rose-900/50 text-rose-300 touch-btn">Desvincular</button>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // Category color mapping (matches seed)
 const CATEGORY_COLORS: Record<string, string> = {
   cat_favoritos: 'bg-amber-600 hover:bg-amber-500',
@@ -285,7 +393,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 export default function Comanda() {
   const { saleId } = useParams<{ saleId: string }>()
   const navigate = useNavigate()
-  const { saleOperator, currentSale, loadSale, addItem, removeItem, cancelItem, moveItem, addGuest, renameGuest, removeGuest, updateSale, concludeItems, requestBill, cancelSale } =
+  const { saleOperator, currentSale, loadSale, addItem, removeItem, cancelItem, moveItem, addGuest, renameGuest, removeGuest, updateSale, concludeItems, requestBill, cancelSale, linkCustomer } =
     useSale()
   const { isPOS } = useDevice()
   const features = useFeatures()
@@ -308,6 +416,10 @@ export default function Comanda() {
   const [editingGuest, setEditingGuest] = useState<SaleGuestDTO | null>(null)
   const [movingItem, setMovingItem] = useState<SaleItemDTO | null>(null)
   const [showConta, setShowConta] = useState(false)
+  // CRM (Bets): cupom armado para o próximo item e cliente da ficha
+  const [showCupom, setShowCupom] = useState(false)
+  const [armedCoupon, setArmedCoupon] = useState<{ code: string; label: string } | null>(null)
+  const [showCliente, setShowCliente] = useState(false)
 
   // Require sale operator
   useEffect(() => {
@@ -345,22 +457,42 @@ export default function Comanda() {
     api.get<ProductDTO[]>(`/products${query}`).then(setProducts)
   }, [selectedCat])
 
-  const handleAddProduct = async (productId: string, qty = 1, guestId: string | null = targetGuest) => {
+  const handleAddProduct = async (productId: string, qty = 1, guestId: string | null = targetGuest, couponCode: string | null = armedCoupon?.code ?? null) => {
     if (!saleId || addingItem) return
     setAddingItem(productId)
     const shown = useSale.getState().currentSale
     track('add_item', {
-      saleId, productId, qty, guestId,
+      saleId, productId, qty, guestId, couponCode,
       shownSaleId: shown?.id ?? null, shownTable: shown?.tableNumber ?? null, mismatch: !!shown && shown.id !== saleId,
     })
     const errBefore = useSale.getState().error
-    await addItem(saleId, productId, qty, guestId)
+    // Cupom vale para 1 unidade; o restante entra a preço normal
+    if (couponCode) {
+      await addItem(saleId, productId, 1, guestId, couponCode)
+      const errCoupon = useSale.getState().error
+      if (errCoupon && errCoupon !== errBefore) {
+        track('add_item_failed', { saleId, productId, error: errCoupon, couponCode })
+        showToast(errCoupon, 'warning'); setArmedCoupon(null); setAddingItem(null); return
+      }
+      setArmedCoupon(null)
+      showToast('Cupom aplicado ✓', 'success')
+      if (qty > 1) await addItem(saleId, productId, qty - 1, guestId)
+    } else {
+      await addItem(saleId, productId, qty, guestId)
+    }
     const errAfter = useSale.getState().error
     if (errAfter && errAfter !== errBefore) {
       track('add_item_failed', { saleId, productId, error: errAfter })
       showToast(errAfter, 'warning')
     }
     setAddingItem(null)
+  }
+
+  const handleLinkCustomer = async (customerId: string | null) => {
+    if (!saleId) return
+    track('crm_link_customer', { saleId, customerId })
+    await linkCustomer(saleId, customerId)
+    showToast(customerId ? 'Cliente vinculado ✓' : 'Cliente desvinculado', customerId ? 'success' : 'warning')
   }
 
   const showToast = (msg: string, type: 'success' | 'warning') => {
@@ -419,24 +551,35 @@ export default function Comanda() {
     await requestBill(saleId, 1, guestId)
     const errAfter = useSale.getState().error
     if (errAfter && errAfter !== errBefore) track('bill_failed', { saleId, guestId, error: errAfter })
+    if (features.paymentV2) {
+      // Pedir conta e receber são ações separadas: imprime, avisa e fica na comanda
+      showToast(errAfter && errAfter !== errBefore ? 'Não consegui imprimir a conta' : 'Conta enviada para a impressora ✓', errAfter && errAfter !== errBefore ? 'warning' : 'success')
+      return
+    }
     showToast('Comprovante enviado para impressora ✓', 'success')
     navigate(`/pagamento/${saleId}${guestId ? `?guest=${guestId}` : ''}`)
   }
 
-  const handleAddGuest = async (name: string) => {
+  const irParaReceber = () => {
     if (!saleId) return
-    track('guest_add', { saleId, name })
-    await addGuest(saleId, name)
+    track('receive_open', { saleId })
+    navigate(`/pagamento/${saleId}`)
+  }
+
+  const handleAddGuest = async (name: string, customerId?: string | null) => {
+    if (!saleId) return
+    track('guest_add', { saleId, name, customerId: customerId ?? null })
+    await addGuest(saleId, name, customerId)
     setAddingGuest(false)
     const created = useSale.getState().currentSale?.guests.find(g => g.name === name)
     if (created) setTargetGuest(created.id)
     showToast(`${name} adicionado ✓`, 'success')
   }
 
-  const handleRenameGuest = async (guest: SaleGuestDTO, name: string) => {
+  const handleRenameGuest = async (guest: SaleGuestDTO, name: string, customerId?: string | null) => {
     if (!saleId) return
-    track('guest_rename', { saleId, guestId: guest.id, from: guest.name, to: name })
-    await renameGuest(saleId, guest.id, name)
+    track('guest_rename', { saleId, guestId: guest.id, from: guest.name, to: name, customerId: customerId === undefined ? 'unchanged' : customerId })
+    await renameGuest(saleId, guest.id, name, customerId)
     setEditingGuest(null)
   }
 
@@ -507,6 +650,15 @@ export default function Comanda() {
         >
           <Pencil size={14} />
         </button>
+        {features.paymentV2 && canClose && activeItems.length === 0 && sale?.status !== 'paid' && (
+          <button onClick={() => setShowFecharConfirm(true)} title="Fechar mesa sem consumo" className="text-rose-400 hover:text-rose-300 touch-btn shrink-0"><DoorOpen size={15} /></button>
+        )}
+        {features.crm && (
+          <button onClick={() => setShowCliente(true)} title={sale?.customerId ? 'Cliente cadastrado vinculado' : 'Vincular cliente cadastrado'}
+            className={`touch-btn shrink-0 ${sale?.customerId ? 'text-sky-400' : 'text-slate-500 hover:text-slate-300'}`}>
+            <UserCheck size={15} />
+          </button>
+        )}
       </div>
       <span className="text-slate-500 text-xs shrink-0">{saleOperator?.name}</span>
     </div>
@@ -528,9 +680,10 @@ export default function Comanda() {
           key={g.id}
           onClick={() => targetGuest === g.id ? setEditingGuest(g) : setTargetGuest(g.id)}
           title={targetGuest === g.id ? 'Toque de novo para editar' : undefined}
-          className={`px-3 py-1.5 rounded-full text-xs font-semibold touch-btn shrink-0 max-w-[9rem] truncate
+          className={`px-3 py-1.5 rounded-full text-xs font-semibold touch-btn shrink-0 max-w-[9rem] truncate flex items-center gap-1
             ${targetGuest === g.id ? 'bg-sky-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}`}
         >
+          {g.customerId && <span className="w-1.5 h-1.5 rounded-full bg-sky-300 shrink-0" title="cliente cadastrado" />}
           {g.name}
         </button>
       ))}
@@ -542,6 +695,15 @@ export default function Comanda() {
           <UserPlus size={12} /> Pessoa
         </button>
       )}
+    </div>
+  ) : null
+
+  // Faixa "cupom armado": o próximo item tocado sai com o cupom
+  const CouponBar = () => armedCoupon ? (
+    <div className="flex items-center gap-2 px-3 py-1.5 bg-sky-900/60 border-b border-sky-700 shrink-0 text-xs">
+      <Ticket size={14} className="text-sky-300" />
+      <span className="text-sky-100 flex-1">Cupom <span className="font-mono font-bold">{armedCoupon.code}</span> armado: {armedCoupon.label}. Toque no produto.</span>
+      <button onClick={() => setArmedCoupon(null)} className="text-sky-300 touch-btn"><X size={14} /></button>
     </div>
   ) : null
 
@@ -587,7 +749,7 @@ export default function Comanda() {
                 <span className="truncate">{item.productName}</span>
                 {hasGuests && <ArrowRightLeft size={11} className="text-slate-500 shrink-0" />}
               </div>
-              <div className="text-xs text-slate-500">{item.qty} × {fmtBRL(item.unitPrice)}</div>
+              <div className="text-xs text-slate-500">{item.qty} × {fmtBRL(item.unitPrice)}{item.couponCode && <span className="ml-1.5 text-sky-400"><Ticket size={10} className="inline -mt-0.5" /> {item.couponCode}{item.listPrice != null && <span className="line-through text-slate-600 ml-1">{fmtBRL(item.listPrice)}</span>}</span>}</div>
             </button>
             {item.sentToProduction
               ? (
@@ -635,6 +797,12 @@ export default function Comanda() {
         </div>
         <span className="text-2xl font-bold text-emerald-400">{fmtBRL(sale?.total ?? 0)}</span>
       </div>
+      {features.paymentV2 && paidTotal > 0 && (
+        <div className="flex items-center justify-between text-xs mt-1">
+          <span className="text-emerald-400">pago {fmtBRL(paidTotal)}</span>
+          <span className={dueTotal > 0 ? 'text-amber-400 font-semibold' : 'text-emerald-400 font-semibold'}>{dueTotal > 0 ? `falta ${fmtBRL(dueTotal)}` : 'quitado'}</span>
+        </div>
+      )}
       {sale?.perPersonAmount != null && sale.peopleCount != null && !hasGuests && (
         <div className="text-xs text-amber-400 mt-1">{fmtBRL(sale.perPersonAmount)} / pessoa ({sale.peopleCount} pessoas)</div>
       )}
@@ -652,12 +820,19 @@ export default function Comanda() {
     </div>
   )
 
+  const paidTotal = sale?.payments.reduce((a, p) => a + p.amount, 0) ?? 0
+  const dueTotal = Math.max(0, (sale?.total ?? 0) - paidTotal)
+
   const ActionBar = ({ tablet }: { tablet?: boolean }) => (
     <div className={`${tablet ? 'grid grid-cols-4' : 'grid grid-cols-2'} gap-1 p-2 bg-slate-800 border-t border-slate-700 shrink-0`}>
       {[
-        { icon: Receipt,        label: 'Conta',    action: handleConta,      active: sale?.status !== 'awaiting_payment', locked: false },
-        { icon: DoorOpen,       label: 'Fechar',   action: handleFecharClick, active: true,                              locked: !canClose },
-        { icon: ArrowRightLeft, label: 'Transf.',  action: () => {},         active: false,                              locked: false },
+        { icon: Receipt,        label: 'Conta',    action: handleConta,      active: features.paymentV2 ? activeItems.length > 0 : sale?.status !== 'awaiting_payment', locked: false },
+        features.paymentV2
+          ? { icon: Wallet,       label: 'Receber',  action: irParaReceber,    active: activeItems.length > 0,              locked: false }
+          : { icon: DoorOpen,     label: 'Fechar',   action: handleFecharClick, active: true,                              locked: !canClose },
+        features.crm
+          ? { icon: Ticket,       label: 'Cupom',    action: () => setShowCupom(true), active: sale?.status !== 'paid' && sale?.status !== 'cancelled', locked: false }
+          : { icon: ArrowRightLeft, label: 'Transf.',  action: () => {},         active: false,                              locked: false },
         { icon: CheckCheck,     label: 'Lançar',   action: handleConcluir,   active: pendingCount > 0 && !concluding,     locked: false },
       ].map(({ icon: Icon, label, action, active, locked }) => (
         <button key={label} onClick={action} disabled={!active}
@@ -667,6 +842,8 @@ export default function Comanda() {
               : active
               ? label === 'Lançar' ? 'bg-emerald-700 hover:bg-emerald-600 text-white'
               : label === 'Pagar' ? 'bg-blue-700 hover:bg-blue-600 text-white'
+              : label === 'Cupom' ? 'bg-sky-800 hover:bg-sky-700 text-white'
+              : label === 'Receber' ? 'bg-blue-700 hover:bg-blue-600 text-white'
               : label === 'Fechar' ? 'bg-rose-800 hover:bg-rose-700 text-white'
               : 'bg-slate-700 hover:bg-slate-600 text-slate-200'
               : 'bg-slate-800 text-slate-600 cursor-not-allowed'}`}>
@@ -676,6 +853,9 @@ export default function Comanda() {
           <span className="leading-tight text-center">{label}</span>
           {label === 'Lançar' && pendingCount > 0 && (
             <span className="bg-amber-500 text-black text-[9px] font-bold px-1 rounded-full">{pendingCount}</span>
+          )}
+          {label === 'Receber' && paidTotal > 0 && (
+            <span className="bg-emerald-500 text-black text-[9px] font-bold px-1 rounded-full">falta {fmtBRL(dueTotal)}</span>
           )}
         </button>
       ))}
@@ -722,6 +902,7 @@ export default function Comanda() {
         <Toast />
         <TopBar />
         <GuestBar />
+        <CouponBar />
         <div className="flex-1 min-h-0 flex flex-col">
           {posTab === 'products' ? (
             <ProductPanel />
@@ -770,16 +951,20 @@ export default function Comanda() {
           onSave={handleSaveNome}
           onClose={() => setEditingNome(false)}
         />}
-        {addingGuest && <GuestNameDialog title="Nova pessoa na mesa" onSave={handleAddGuest} onClose={() => setAddingGuest(false)} />}
+        {addingGuest && <GuestNameDialog title="Nova pessoa na mesa" crm={features.crm} onSave={handleAddGuest} onClose={() => setAddingGuest(false)} onWelcome={(code) => showToast(`Cupom de boas-vindas: ${code}`, 'success')} />}
         {editingGuest && <GuestNameDialog
           title="Editar pessoa"
           current={editingGuest.name}
-          onSave={(name) => handleRenameGuest(editingGuest, name)}
+          currentCustomerId={editingGuest.customerId ?? null}
+          crm={features.crm}
+          onSave={(name, cid) => handleRenameGuest(editingGuest, name, cid)}
           onRemove={() => handleRemoveGuest(editingGuest)}
           onClose={() => setEditingGuest(null)}
         />}
         {movingItem && <MoveItemDialog item={movingItem} guests={guests} onMove={(gid) => handleMoveItem(movingItem, gid)} onClose={() => setMovingItem(null)} />}
         {showConta && shares && <ContaDialog guests={guests} shares={shares} onPick={emitirConta} onClose={() => setShowConta(false)} />}
+        {showCupom && saleId && <CupomDialog saleId={saleId} onArm={(code, p) => setArmedCoupon({ code, label: p.categoryName ? `item de ${p.categoryName.trim()}` : 'qualquer item' })} onAddProduct={(pid, code) => handleAddProduct(pid, 1, targetGuest, code)} onClose={() => setShowCupom(false)} />}
+        {showCliente && <ClienteDialog currentId={sale?.customerId ?? null} onLink={handleLinkCustomer} onClose={() => setShowCliente(false)} />}
       </div>
     )
   }
@@ -792,6 +977,7 @@ export default function Comanda() {
       <div className="flex-1 flex min-h-0">
         <div className="w-[45%] flex flex-col border-r border-slate-700 min-h-0">
           <GuestBar />
+          <CouponBar />
           <ItemList />
           <Totals />
           <ActionBar tablet />
@@ -815,16 +1001,20 @@ export default function Comanda() {
         onSave={handleSaveNome}
         onClose={() => setEditingNome(false)}
       />}
-      {addingGuest && <GuestNameDialog title="Nova pessoa na mesa" onSave={handleAddGuest} onClose={() => setAddingGuest(false)} />}
+      {addingGuest && <GuestNameDialog title="Nova pessoa na mesa" crm={features.crm} onSave={handleAddGuest} onClose={() => setAddingGuest(false)} onWelcome={(code) => showToast(`Cupom de boas-vindas: ${code}`, 'success')} />}
       {editingGuest && <GuestNameDialog
         title="Editar pessoa"
         current={editingGuest.name}
-        onSave={(name) => handleRenameGuest(editingGuest, name)}
+        currentCustomerId={editingGuest.customerId ?? null}
+        crm={features.crm}
+        onSave={(name, cid) => handleRenameGuest(editingGuest, name, cid)}
         onRemove={() => handleRemoveGuest(editingGuest)}
         onClose={() => setEditingGuest(null)}
       />}
       {movingItem && <MoveItemDialog item={movingItem} guests={guests} onMove={(gid) => handleMoveItem(movingItem, gid)} onClose={() => setMovingItem(null)} />}
       {showConta && shares && <ContaDialog guests={guests} shares={shares} onPick={emitirConta} onClose={() => setShowConta(false)} />}
+      {showCupom && saleId && <CupomDialog saleId={saleId} onArm={(code, p) => setArmedCoupon({ code, label: p.categoryName ? `item de ${p.categoryName.trim()}` : 'qualquer item' })} onAddProduct={(pid, code) => handleAddProduct(pid, 1, targetGuest, code)} onClose={() => setShowCupom(false)} />}
+      {showCliente && <ClienteDialog currentId={sale?.customerId ?? null} onLink={handleLinkCustomer} onClose={() => setShowCliente(false)} />}
     </div>
   )
 }

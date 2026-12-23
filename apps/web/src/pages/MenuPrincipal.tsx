@@ -12,16 +12,21 @@ import {
   LogOut,
   Circle,
   History,
+  Users,
+  Ticket,
 } from 'lucide-react'
 import { useAuth } from '../stores/useAuth'
 import { useCash } from '../stores/useCash'
 import { hasMinRole } from '../App'
 import type { UserRole } from '@pdv/shared'
+import { useFeatures } from '../lib/features'
 
 const menuItems: {
   id: string; label: string; sub: string
   icon: React.ElementType; path: string | null
   color: string; minRole: UserRole
+  // Só aparece com a chave de recurso ligada (Bets)
+  feature?: 'crm'
 }[] = [
   { id: 'venda',      label: 'Venda',          sub: 'Faz venda de produtos',       icon: ShoppingCart,  path: '/venda',    color: 'bg-slate-700 hover:bg-slate-600',     minRole: 'waiter'   },
   { id: 'fundo',      label: 'Fundo de Caixa', sub: 'Insere fundo de caixa',       icon: Wallet,        path: '/caixa',    color: 'bg-emerald-700 hover:bg-emerald-600', minRole: 'operator' },
@@ -32,6 +37,8 @@ const menuItems: {
   { id: 'historico',  label: 'Histórico',      sub: 'Histórico diário das mesas',  icon: History,       path: '/historico', color: 'bg-slate-700 hover:bg-slate-600',     minRole: 'operator' },
   { id: 'configurar', label: 'Configurar',     sub: 'Parâmetros, impressoras...',  icon: Settings,      path: '/config',   color: 'bg-emerald-700 hover:bg-emerald-600', minRole: 'admin'    },
   { id: 'consulta',   label: 'Consulta',       sub: 'Consulta os produtos',        icon: Search,        path: '/consulta', color: 'bg-emerald-700 hover:bg-emerald-600', minRole: 'waiter'   },
+  { id: 'crm',        label: 'Clientes',       sub: 'Cadastro, histórico e mensagens', icon: Users,     path: '/crm',      color: 'bg-sky-800 hover:bg-sky-700',         minRole: 'operator', feature: 'crm' },
+  { id: 'promocoes',  label: 'Promoções',      sub: 'Cupons, regras e alertas',    icon: Ticket,        path: '/promocoes',color: 'bg-sky-800 hover:bg-sky-700',         minRole: 'admin',    feature: 'crm' },
   { id: 'sair',       label: 'Sair',           sub: 'Finaliza sistema',            icon: LogOut,        path: null,        color: 'bg-slate-700 hover:bg-slate-600',     minRole: 'waiter'   },
 ]
 
@@ -39,13 +46,14 @@ export default function MenuPrincipal() {
   const navigate = useNavigate()
   const { user, logout } = useAuth()
   const { activeSession, fetchActiveSession } = useCash()
+  const features = useFeatures()
 
   useEffect(() => {
     fetchActiveSession()
   }, [fetchActiveSession])
 
   const visibleItems = menuItems.filter((item) =>
-    user ? hasMinRole(user.role, item.minRole) : false,
+    (user ? hasMinRole(user.role, item.minRole) : false) && (!item.feature || features[item.feature]),
   )
 
   const handleItem = (item: typeof menuItems[0]) => {

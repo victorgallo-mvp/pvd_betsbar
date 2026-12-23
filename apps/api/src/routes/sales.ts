@@ -1,6 +1,9 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { SaleService, SaleClosedError } from '../services/SaleService.js'
 import { KitchenPrintService } from '../services/KitchenPrintService.js'
+import { CustomerService, CustomerError } from '../services/CustomerService.js'
+import { PromoError } from '../services/PromoService.js'
+import { featureOn } from '../lib/features.js'
 import {
   OpenSaleSchema,
   AddItemSchema,
@@ -53,7 +56,36 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
       return await SaleService.addItem(id, parsed.data)
     } catch (err) {
       if (err instanceof SaleClosedError) return reply.status(409).send({ error: err.message })
+      if (err instanceof PromoError) return reply.status(422).send({ error: err.message })
       return reply.status(400).send({ error: (err as Error).message })
+    }
+  })
+
+  // PATCH /sales/:id/items/:itemId/coupon { couponCode } — cupom num item pendente (Bets)
+  app.patch('/:id/items/:itemId/coupon', async (request, reply) => {
+    if (!featureOn('crm')) return reply.status(404).send({ error: 'Recurso não habilitado' })
+    const { id, itemId } = request.params as { id: string; itemId: string }
+    const body = request.body as { couponCode?: string }
+    if (!body?.couponCode) return reply.status(400).send({ error: 'couponCode obrigatório' })
+    try {
+      return await SaleService.applyCouponToItem(id, itemId, body.couponCode)
+    } catch (err) {
+      if (err instanceof PromoError) return reply.status(422).send({ error: err.message })
+      return reply.status(400).send({ error: (err as Error).message })
+    }
+  })
+
+  // PATCH /sales/:id/customer { customerId | null } — vincula cliente cadastrado à ficha (Bets)
+  app.patch('/:id/customer', async (request, reply) => {
+    if (!featureOn('crm')) return reply.status(404).send({ error: 'Recurso não habilitado' })
+    const { id } = request.params as { id: string }
+    const body = request.body as { customerId?: string | null }
+    try {
+      await CustomerService.linkSale(id, body?.customerId ?? null)
+      return await SaleService.getSale(id)
+    } catch (err) {
+      const e = err as CustomerError
+      return reply.status(e.status ?? 400).send({ error: e.message })
     }
   })
 
@@ -75,7 +107,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     const parsed = AddGuestSchema.safeParse(request.body)
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() })
     try {
-      return reply.status(201).send(await SaleService.addGuest(id, parsed.data.name))
+      return reply.status(201).send(await SaleService.addGuest(id, parsed.data.name, parsed.data.customerId))
     } catch (err) {
       return reply.status(400).send({ error: (err as Error).message })
     }
@@ -86,7 +118,7 @@ export const salesRoutes: FastifyPluginAsync = async (app) => {
     const parsed = AddGuestSchema.safeParse(request.body)
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() })
     try {
-      return await SaleService.renameGuest(id, guestId, parsed.data.name)
+      return await SaleService.renameGuest(id, guestId, parsed.data.name, parsed.data.customerId)
     } catch (err) {
       return reply.status(400).send({ error: (err as Error).message })
     }

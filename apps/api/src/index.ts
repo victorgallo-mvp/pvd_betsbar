@@ -14,6 +14,16 @@ import { configRoutes } from './routes/config.js'
 import { menuRoutes } from './routes/menu.js'
 import { paymentsRoutes } from './routes/payments.js'
 import { diagRoutes } from './routes/diag.js'
+import { customersRoutes } from './routes/customers.js'
+import { promosRoutes } from './routes/promos.js'
+import { stockRoutes } from './routes/stock.js'
+import { alertsRoutes } from './routes/alerts.js'
+import { crmRoutes } from './routes/crm.js'
+import { featureOn } from './lib/features.js'
+import { AlertService } from './services/AlertService.js'
+import { CrmService } from './services/CrmService.js'
+import { PromoService } from './services/PromoService.js'
+import { getSetting, setSetting } from './lib/settings.js'
 import { reqContext } from './lib/reqContext.js'
 import { Diag } from './services/DiagService.js'
 import { clients } from './ws/broadcast.js'
@@ -94,6 +104,12 @@ await app.register(configRoutes, { prefix: '/config' })
 await app.register(menuRoutes, { prefix: '/menu' })
 await app.register(paymentsRoutes, { prefix: '/payments' })
 await app.register(diagRoutes, { prefix: '/diag' })
+// CRM / cupons / estoque / alertas (Bets) — todas respondem 404 sem FEATURE_CRM=true
+await app.register(customersRoutes, { prefix: '/customers' })
+await app.register(promosRoutes, { prefix: '/promos' })
+await app.register(stockRoutes, { prefix: '/stock' })
+await app.register(alertsRoutes, { prefix: '/alerts' })
+await app.register(crmRoutes, { prefix: '/crm' })
 
 const port = Number(process.env.PORT ?? 3001)
 
@@ -103,6 +119,26 @@ try {
   setInterval(() => {
     KitchenPrintService.retryFailedJobs().catch(console.error)
   }, 30_000)
+
+  if (featureOn('crm')) {
+    console.log('[CRM] ligado: alertas ao garçom a cada 60 s, winback diário às 10h (BRT)')
+    // Alerta "só bebida" — a cada minuto
+    setInterval(() => { AlertService.tick().catch((e) => console.error('[Alert]', e)) }, 60_000)
+    // Rotina diária: vence cupons, gera mensagens de clientes sumidos, envia pendentes se houver webhook
+    const daily = async () => {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+      const hour = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }))
+      const st = await getSetting<{ lastRun: string | null }>('crm.daily', { lastRun: null })
+      if (st.lastRun === today || hour < 10) return
+      await PromoService.expireStale()
+      const r = await CrmService.generateWinback()
+      const sent = await CrmService.autoSendPending()
+      await setSetting('crm.daily', { lastRun: today })
+      console.log(`[CRM] rotina diária: ${r.created} mensagens winback (${r.checked} clientes), ${sent} enviadas por webhook`)
+    }
+    setInterval(() => { daily().catch((e) => console.error('[CRM daily]', e)) }, 10 * 60_000)
+    daily().catch((e) => console.error('[CRM daily]', e))
+  }
 } catch (err) {
   app.log.error(err)
   process.exit(1)
